@@ -60,8 +60,6 @@ class TrayController(QObject):
         refresh_action.triggered.connect(self.window.refresh_status)
         diagnostics_action = menu.addAction("Последние команды")
         diagnostics_action.triggered.connect(self.window.show_diagnostics)
-        theme_action = menu.addAction("Сменить тему")
-        theme_action.triggered.connect(self.window.toggle_theme)
         menu.addSeparator()
         exit_action = menu.addAction("Выход")
         exit_action.triggered.connect(self._exit)
