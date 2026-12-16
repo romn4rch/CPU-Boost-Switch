@@ -9,6 +9,7 @@ from app.core import telemetry
 
 
 class TelemetryTests(unittest.TestCase):
+    @patch("app.core.telemetry.read_package_temperature_c", return_value=61.4)
     @patch("app.core.telemetry._read_cpu_usage", return_value=47.5)
     @patch("app.core.telemetry._read_frequencies", return_value=[2400, 2600])
     @patch("app.core.telemetry.os.name", "nt")
@@ -16,6 +17,28 @@ class TelemetryTests(unittest.TestCase):
         sample = telemetry.read_telemetry()
         self.assertEqual(sample.frequency_mhz, 2500)
         self.assertEqual(sample.usage_percent, 47.5)
+        self.assertEqual(sample.package_temp_c, 61.4)
+
+    @patch(
+        "app.core.telemetry.read_package_temperature_c",
+        side_effect=RuntimeError("sensor backend crashed"),
+    )
+    @patch("app.core.telemetry._read_cpu_usage", return_value=10.0)
+    @patch("app.core.telemetry._read_frequencies", return_value=[2000])
+    @patch("app.core.telemetry.os.name", "nt")
+    def test_sample_falls_back_to_none_when_temperature_provider_raises(self, *_mocks):
+        sample = telemetry.read_telemetry()
+        self.assertIsNone(sample.package_temp_c)
+        self.assertEqual(sample.frequency_mhz, 2000)
+        self.assertEqual(sample.usage_percent, 10.0)
+
+    @patch("app.core.telemetry.read_package_temperature_c", return_value=None)
+    @patch("app.core.telemetry._read_cpu_usage", return_value=10.0)
+    @patch("app.core.telemetry._read_frequencies", return_value=[2000])
+    @patch("app.core.telemetry.os.name", "nt")
+    def test_sample_handles_unavailable_temperature_sensor(self, *_mocks):
+        sample = telemetry.read_telemetry()
+        self.assertIsNone(sample.package_temp_c)
 
     @patch("app.core.telemetry.os.name", "nt")
     def test_cpu_usage_uses_system_time_deltas(self):
