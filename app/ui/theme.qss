@@ -1,0 +1,281 @@
+/* Dark macOS-inspired theme for CPU Boost Switch.
+ * This file is a str.format() template (see app/ui/theme.py): every
+ * {{token_name}} placeholder is substituted from the TOKENS dict so colors,
+ * radii, and spacing stay centralized in one Python source of truth. */
+
+QWidget {{
+    background: {canvas};
+    color: {text_primary};
+    font-size: 13px;
+}}
+
+QMainWindow {{
+    background: {canvas};
+}}
+
+/* ---------- Top bar ---------- */
+QWidget#TopBar {{
+    background: {canvas_alt};
+    border-bottom: 1px solid {border_subtle};
+}}
+
+QLabel#AppTitle {{
+    font-size: 15px;
+    font-weight: 600;
+    color: {text_primary};
+}}
+
+QLabel#StatusPill {{
+    background: {panel};
+    border: 1px solid {border};
+    border-radius: {radius_pill};
+    padding: 4px 12px;
+    color: {text_secondary};
+    font-size: 12px;
+}}
+
+QLabel#StatusPill[state="active"] {{
+    color: {success};
+    border-color: {success};
+}}
+
+/* ---------- Sidebar ---------- */
+QWidget#Sidebar {{
+    background: {canvas_alt};
+    border-right: 1px solid {border_subtle};
+}}
+
+QLabel#SidebarSection {{
+    color: {text_muted};
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 1px;
+    padding: 6px 14px;
+}}
+
+QPushButton#NavItem {{
+    background: transparent;
+    border: none;
+    border-radius: {radius_md};
+    text-align: left;
+    padding: 9px 14px;
+    color: {text_secondary};
+    font-size: 13px;
+}}
+
+QPushButton#NavItem:hover {{
+    background: {panel_hover};
+    color: {text_primary};
+}}
+
+QPushButton#NavItem:checked {{
+    background: {accent};
+    color: #ffffff;
+    font-weight: 600;
+}}
+
+QWidget#SidebarStatusCard {{
+    background: {panel};
+    border: 1px solid {border};
+    border-radius: {radius_md};
+    padding: 12px;
+}}
+
+QLabel#SidebarStatusTitle {{
+    color: {text_primary};
+    font-weight: 600;
+    font-size: 12px;
+}}
+
+QLabel#SidebarStatusDetail {{
+    color: {text_secondary};
+    font-size: 11px;
+}}
+
+/* ---------- Content area / cards ---------- */
+QWidget#ContentArea {{
+    background: {canvas};
+}}
+
+QFrame#Card, QWidget#Card {{
+    background: {panel};
+    border: 1px solid {border};
+    border-radius: {radius_lg};
+}}
+
+QLabel#CardTitle {{
+    color: {text_primary};
+    font-size: 14px;
+    font-weight: 600;
+}}
+
+QLabel#CardSubtitle, QLabel#CardDescription {{
+    color: {text_secondary};
+    font-size: 12px;
+}}
+
+QLabel#MetricValue {{
+    color: {text_primary};
+    font-size: 26px;
+    font-weight: 700;
+    font-family: "Consolas", "Cascadia Mono", monospace;
+}}
+
+QLabel#MetricLabel {{
+    color: {text_muted};
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+}}
+
+QLabel#MonoValue {{
+    font-family: "Consolas", "Cascadia Mono", monospace;
+}}
+
+/* ---------- Controls ---------- */
+QComboBox, QLineEdit, QPlainTextEdit {{
+    background: {panel_alt};
+    border: 1px solid {border};
+    border-radius: {radius_sm};
+    padding: 6px 10px;
+    color: {text_primary};
+    selection-background-color: {accent};
+}}
+
+QComboBox:hover, QLineEdit:hover {{
+    border-color: {accent};
+}}
+
+QComboBox QAbstractItemView {{
+    background: {panel_alt};
+    border: 1px solid {border};
+    selection-background-color: {accent};
+    outline: none;
+}}
+
+QPushButton {{
+    background: {panel_alt};
+    border: 1px solid {border};
+    border-radius: {radius_sm};
+    padding: 7px 14px;
+    color: {text_primary};
+}}
+
+QPushButton:hover {{
+    background: {panel_hover};
+}}
+
+QPushButton:disabled {{
+    color: {text_muted};
+}}
+
+QPushButton#Primary {{
+    background: {accent};
+    border-color: {accent};
+    color: #ffffff;
+    font-weight: 600;
+}}
+
+QPushButton#Primary:hover {{
+    background: {accent_hover};
+}}
+
+QPushButton#Primary:pressed {{
+    background: {accent_pressed};
+}}
+
+QPushButton#Danger {{
+    background: transparent;
+    border-color: {danger};
+    color: {danger};
+}}
+
+QPushButton#Danger:hover {{
+    background: rgba(255, 69, 58, 0.12);
+}}
+
+/* Toggle-style checkboxes used for on/off switches across the app */
+QCheckBox {{
+    spacing: 8px;
+    color: {text_primary};
+}}
+
+QCheckBox::indicator {{
+    width: 34px;
+    height: 20px;
+    border-radius: 10px;
+    background: {panel_alt};
+    border: 1px solid {border};
+}}
+
+QCheckBox::indicator:checked {{
+    background: {accent};
+    border-color: {accent};
+}}
+
+/* ---------- Keycap badges (Shortcuts & Tray view) ---------- */
+QLabel#KeycapBadge {{
+    background: {panel_alt};
+    border: 1px solid {border};
+    border-radius: {radius_sm};
+    padding: 4px 10px;
+    font-family: "Consolas", "Cascadia Mono", monospace;
+    font-weight: 600;
+    color: {text_primary};
+}}
+
+/* ---------- Mode badges (Automation process rules) ---------- */
+QLabel#ModeBadge {{
+    background: rgba(10, 132, 255, 0.16);
+    color: {accent};
+    border-radius: {radius_sm};
+    padding: 3px 8px;
+    font-size: 11px;
+    font-weight: 600;
+}}
+
+/* ---------- Log view ---------- */
+QPlainTextEdit#LogView {{
+    background: {canvas_alt};
+    border: 1px solid {border_subtle};
+    font-family: "Consolas", "Cascadia Mono", monospace;
+    font-size: 12px;
+    color: {text_secondary};
+}}
+
+/* ---------- Lists ---------- */
+QListWidget {{
+    background: {panel_alt};
+    border: 1px solid {border};
+    border-radius: {radius_sm};
+    color: {text_primary};
+}}
+
+QListWidget::item {{
+    padding: 6px 8px;
+}}
+
+QListWidget::item:selected {{
+    background: {accent};
+    color: #ffffff;
+}}
+
+QScrollBar:vertical {{
+    background: transparent;
+    width: 10px;
+    margin: 0;
+}}
+
+QScrollBar::handle:vertical {{
+    background: {border};
+    border-radius: 5px;
+    min-height: 24px;
+}}
+
+QScrollBar::handle:vertical:hover {{
+    background: {text_muted};
+}}
+
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+    height: 0;
+}}

@@ -7,19 +7,18 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QFont, QGuiApplication
+from PySide6.QtGui import QGuiApplication, QIcon
 from PySide6.QtWidgets import (
-    QCheckBox,
+    QApplication,
+    QButtonGroup,
     QComboBox,
-    QDialog,
-    QDialogButtonBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
     QMainWindow,
     QMessageBox,
-    QPlainTextEdit,
     QPushButton,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -39,33 +38,18 @@ from app.core.user_profiles import (
     desired_profile_modes,
 )
 from app.ui.constants import MODE_LABELS
-from app.ui.preferences import PreferencesDialog
+from app.ui.theme import load_stylesheet
+from app.ui.views.automation import AutomationView
+from app.ui.views.overview import OverviewView
+from app.ui.views.shortcuts import ShortcutsTrayView
+from app.ui.views.telemetry import TelemetryLogsView
 from app.ui.worker import Worker
 from app.utils.logger import recent_power_commands
+from app.utils.resources import resource_path
 
 logger = logging.getLogger(__name__)
 
-DARK_STYLE = """
-QWidget { background: #111827; color: #e5e7eb; font-size: 14px; }
-QLabel#title { font-size: 23px; font-weight: 700; color: #f9fafb; }
-QLabel#card { background: #1f2937; border: 1px solid #374151; border-radius: 10px; padding: 14px; }
-QComboBox, QPushButton { background: #1f2937; border: 1px solid #4b5563; border-radius: 7px; padding: 8px 10px; }
-QPushButton:hover { background: #374151; }
-QPushButton#primary { background: #2563eb; border-color: #2563eb; font-weight: 600; }
-QPushButton#primary:hover { background: #1d4ed8; }
-QComboBox QAbstractItemView { background: #1f2937; selection-background-color: #2563eb; }
-"""
-
-LIGHT_STYLE = """
-QWidget { background: #f3f4f6; color: #111827; font-size: 14px; }
-QLabel#title { font-size: 23px; font-weight: 700; color: #111827; }
-QLabel#card { background: #ffffff; border: 1px solid #d1d5db; border-radius: 10px; padding: 14px; }
-QComboBox, QPushButton { background: #ffffff; border: 1px solid #9ca3af; border-radius: 7px; padding: 8px 10px; }
-QPushButton:hover { background: #e5e7eb; }
-QPushButton#primary { background: #2563eb; color: #ffffff; border-color: #2563eb; font-weight: 600; }
-QPushButton#primary:hover { background: #1d4ed8; }
-QComboBox QAbstractItemView { background: #ffffff; selection-background-color: #2563eb; }
-"""
+_NAV_ITEMS = ("Overview", "Automation", "Shortcuts & Tray", "Telemetry & Logs")
 
 
 class MainWindow(QMainWindow):
@@ -114,9 +98,12 @@ class MainWindow(QMainWindow):
             self._profile_load_error = str(exc)
 
         self.setWindowTitle("CPU Boost Switch")
-        self.setMinimumWidth(470)
+        self.resize(860, 620)
+        self.setMinimumSize(760, 540)
         self._build_ui()
-        self.apply_theme(self.settings.value("theme", "dark") == "light")
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(load_stylesheet())
         self._power_source_timer = QTimer(self)
         self._power_source_timer.setInterval(15_000)
         self._power_source_timer.timeout.connect(self._poll_power_source)
@@ -124,6 +111,7 @@ class MainWindow(QMainWindow):
         self._telemetry_timer.timeout.connect(self._poll_telemetry)
         self._profile_timer = QTimer(self)
         self._profile_timer.timeout.connect(self._poll_profile)
+        self._load_settings_into_views()
         self._initialize_optional_features()
         self.set_admin_status()
         self.refresh_status()
@@ -133,145 +121,288 @@ class MainWindow(QMainWindow):
             self._configure_telemetry()
             self._configure_profile_monitor()
 
+    # ------------------------------------------------------------------
+    # UI construction
+    # ------------------------------------------------------------------
     def _build_ui(self) -> None:
         root = QWidget(self)
-        layout = QVBoxLayout(root)
-        layout.setContentsMargins(24, 22, 24, 22)
-        layout.setSpacing(14)
+        root_layout = QVBoxLayout(root)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+        root_layout.addWidget(self._build_top_bar())
+
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        body.addWidget(self._build_sidebar())
+
+        self.overview_view = OverviewView()
+        self.automation_view = AutomationView()
+        self.shortcuts_view = ShortcutsTrayView()
+        self.telemetry_view = TelemetryLogsView()
+
+        self.stacked_widget = QStackedWidget()
+        for view in (
+            self.overview_view,
+            self.automation_view,
+            self.shortcuts_view,
+            self.telemetry_view,
+        ):
+            self.stacked_widget.addWidget(view)
+        body.addWidget(self.stacked_widget, 1)
+        root_layout.addLayout(body, 1)
+
+        self.setCentralWidget(root)
+        self._wire_overview()
+        self._wire_automation()
+        self._wire_shortcuts()
+        self._wire_telemetry()
+
+        self.unhide_button = self._make_unhide_button()
+
+    def _build_top_bar(self) -> QWidget:
+        bar = QWidget()
+        bar.setObjectName("TopBar")
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(20, 12, 20, 12)
+        layout.setSpacing(10)
+
+        icon_label = QLabel()
+        icon = QIcon(str(resource_path("assets/cpu-boost-switch.ico")))
+        if not icon.isNull():
+            icon_label.setPixmap(icon.pixmap(20, 20))
+        layout.addWidget(icon_label)
 
         title = QLabel("CPU Boost Switch")
-        title.setObjectName("title")
+        title.setObjectName("AppTitle")
         layout.addWidget(title)
-        self.scheme_label = QLabel("Схема питания: загружается…")
-        self.scheme_label.setObjectName("card")
-        layout.addWidget(self.scheme_label)
+        layout.addStretch(1)
 
-        self.admin_label = QLabel()
-        self.admin_label.setObjectName("card")
-        layout.addWidget(self.admin_label)
-        self.power_source_label = QLabel("Источник питания: определяется…")
-        layout.addWidget(self.power_source_label)
-        self.telemetry_label = QLabel("Телеметрия выключена")
-        self.telemetry_label.setWordWrap(True)
-        layout.addWidget(self.telemetry_label)
-        self.package_temp_label = QLabel("Температура процессора: -- °C")
-        self.package_temp_label.setObjectName("card")
-        temp_font = QFont("Consolas")
-        temp_font.setStyleHint(QFont.StyleHint.Monospace)
-        self.package_temp_label.setFont(temp_font)
-        self.package_temp_label.hide()
-        layout.addWidget(self.package_temp_label)
-
-        layout.addWidget(QLabel("Желаемые значения PERFBOOSTMODE"))
-        self.ac_combo = self._make_mode_combo()
-        self.dc_combo = self._make_mode_combo()
-        for label, combo in (("От сети (AC)", self.ac_combo), ("От батареи (DC)", self.dc_combo)):
-            row = QHBoxLayout()
-            row.addWidget(QLabel(label), 1)
-            row.addWidget(combo, 2)
-            layout.addLayout(row)
-
-        self.current_values_label = QLabel("Текущие AC/DC: загружаются…")
-        self.current_values_label.setObjectName("card")
-        layout.addWidget(self.current_values_label)
-
-        buttons = QHBoxLayout()
-        self.apply_sync_button = QPushButton("Применить AC + DC")
-        self.apply_sync_button.setObjectName("primary")
-        self.apply_sync_button.clicked.connect(
-            lambda: self.apply_selected("sync")
-        )
-        self.apply_ac_button = QPushButton("Только AC")
-        self.apply_ac_button.clicked.connect(lambda: self.apply_selected("ac"))
-        self.apply_dc_button = QPushButton("Только DC")
-        self.apply_dc_button.clicked.connect(lambda: self.apply_selected("dc"))
-        for button in (self.apply_sync_button, self.apply_ac_button, self.apply_dc_button):
-            buttons.addWidget(button)
-        layout.addLayout(buttons)
-
-        controls = QHBoxLayout()
-        self.refresh_button = QPushButton("Обновить статус")
-        self.refresh_button.clicked.connect(self.refresh_status)
+        self.admin_pill = QLabel("Обычный запуск")
+        self.admin_pill.setObjectName("StatusPill")
+        self.scheme_pill = QLabel("Схема: загружается…")
+        self.scheme_pill.setObjectName("StatusPill")
         self.admin_button = QPushButton("Перезапустить от администратора")
         self.admin_button.clicked.connect(self._restart_as_admin)
-        self.diagnostics_button = QPushButton("Последние команды")
-        self.diagnostics_button.clicked.connect(self._show_diagnostics)
-        self.preferences_button = QPushButton("Настройки…")
-        self.preferences_button.clicked.connect(self._open_preferences)
-        self.theme_button = QPushButton()
-        self.theme_button.clicked.connect(self.toggle_theme)
-        controls.addWidget(self.refresh_button)
-        controls.addWidget(self.admin_button)
-        controls.addWidget(self.diagnostics_button)
-        controls.addWidget(self.theme_button)
-        layout.addLayout(controls)
+        layout.addWidget(self.scheme_pill)
+        layout.addWidget(self.admin_pill)
+        layout.addWidget(self.admin_button)
+        return bar
 
-        options = QHBoxLayout()
-        self.autostart_checkbox = QCheckBox("Запускать свёрнутым при входе")
-        self.autostart_checkbox.toggled.connect(self._set_autostart)
-        self.hotkey_checkbox = QCheckBox("Горячая клавиша любимого режима")
-        self.hotkey_checkbox.toggled.connect(self._set_hotkey_enabled)
-        options.addWidget(self.autostart_checkbox)
-        options.addWidget(self.hotkey_checkbox)
-        options.addWidget(self.preferences_button)
-        layout.addLayout(options)
+    def _build_sidebar(self) -> QWidget:
+        sidebar = QWidget()
+        sidebar.setObjectName("Sidebar")
+        sidebar.setFixedWidth(210)
+        layout = QVBoxLayout(sidebar)
+        layout.setContentsMargins(0, 16, 0, 16)
+        layout.setSpacing(4)
 
-        self.unhide_button = QPushButton("Разблокировать PERFBOOSTMODE…")
-        self.unhide_button.clicked.connect(self._unhide_perfboostmode)
-        self.unhide_button.hide()
-        layout.addWidget(self.unhide_button)
+        section = QLabel("GENERAL")
+        section.setObjectName("SidebarSection")
+        layout.addWidget(section)
 
-        self.status_label = QLabel("Готово")
-        self.status_label.setWordWrap(True)
-        layout.addWidget(self.status_label)
-        self.setCentralWidget(root)
+        self.nav_group = QButtonGroup(self)
+        self.nav_group.setExclusive(True)
+        self.nav_buttons: list[QPushButton] = []
+        for index, name in enumerate(_NAV_ITEMS):
+            button = QPushButton(name)
+            button.setObjectName("NavItem")
+            button.setCheckable(True)
+            button.setFlat(True)
+            if index == 0:
+                button.setChecked(True)
+            self.nav_group.addButton(button, index)
+            layout.addWidget(button)
+            self.nav_buttons.append(button)
+        self.nav_group.idClicked.connect(self._navigate_to)
+
+        layout.addStretch(1)
+
+        status_card = QWidget()
+        status_card.setObjectName("SidebarStatusCard")
+        status_layout = QVBoxLayout(status_card)
+        status_layout.setContentsMargins(12, 10, 12, 10)
+        status_layout.setSpacing(4)
+        self.sidebar_status_title = QLabel("Автопрофили выключены")
+        self.sidebar_status_title.setObjectName("SidebarStatusTitle")
+        self.sidebar_status_title.setWordWrap(True)
+        self.sidebar_status_detail = QLabel("Готово")
+        self.sidebar_status_detail.setObjectName("SidebarStatusDetail")
+        self.sidebar_status_detail.setWordWrap(True)
+        status_layout.addWidget(self.sidebar_status_title)
+        status_layout.addWidget(self.sidebar_status_detail)
+        layout.addWidget(status_card)
+
+        return sidebar
+
+    def _navigate_to(self, index: int) -> None:
+        self.stacked_widget.setCurrentIndex(index)
+
+    def _make_unhide_button(self) -> QPushButton:
+        # Surfaced inline on the Overview view only when PERFBOOSTMODE is
+        # hidden by Windows; kept as a MainWindow attribute (not parented
+        # into a visible layout slot by default) and shown/hidden on demand.
+        button = QPushButton("Разблокировать PERFBOOSTMODE…", self.overview_view)
+        button.clicked.connect(self._unhide_perfboostmode)
+        button.hide()
+        self.overview_view.layout().addWidget(button)
+        return button
+
+    # ------------------------------------------------------------------
+    # View wiring
+    # ------------------------------------------------------------------
+    def _wire_overview(self) -> None:
+        view = self.overview_view
+        view.ac_apply_button.clicked.connect(lambda: self.apply_selected("ac"))
+        view.dc_apply_button.clicked.connect(lambda: self.apply_selected("dc"))
+        view.apply_sync_button.clicked.connect(lambda: self.apply_selected("sync"))
+        view.refresh_button.clicked.connect(self.refresh_status)
+
+    def _wire_automation(self) -> None:
+        view = self.automation_view
+        view.add_rule_button.clicked.connect(self._add_process_rule)
+        view.remove_rule_button.clicked.connect(self._remove_process_rule)
+        view.save_button.clicked.connect(self._save_automation_settings)
+
+    def _wire_shortcuts(self) -> None:
+        view = self.shortcuts_view
+        view.save_button.clicked.connect(self._save_shortcuts_settings)
+
+    def _wire_telemetry(self) -> None:
+        view = self.telemetry_view
+        view.telemetry_enabled_checkbox.toggled.connect(
+            self._on_telemetry_settings_changed
+        )
+        view.interval_combo.currentIndexChanged.connect(
+            self._on_telemetry_settings_changed
+        )
+        view.pause_in_tray_checkbox.toggled.connect(
+            self._on_telemetry_settings_changed
+        )
+        view.copy_report_button.clicked.connect(self._copy_report)
+        view.export_scheme_button.clicked.connect(self._export_power_scheme)
+        view.import_scheme_button.clicked.connect(self._import_power_scheme)
+
+    def _load_settings_into_views(self) -> None:
+        shortcuts = self.shortcuts_view
+        shortcuts.quick_toggle_checkbox.setChecked(
+            self.settings.value("tray/quickToggle", True, type=bool)
+        )
+        shortcuts.toast_checkbox.setChecked(
+            self.settings.value("tray/toastOnToggle", True, type=bool)
+        )
+        shortcuts.notifications_checkbox.setChecked(
+            self.settings.value("notifications/enabled", True, type=bool)
+        )
+        shortcuts.start_minimized_checkbox.setChecked(
+            windows_integration.is_autostart_enabled()
+        )
+        self._select_combo_value(
+            shortcuts.mode_a_combo, self.settings.value("tray/modeA", 0, type=int)
+        )
+        self._select_combo_value(
+            shortcuts.mode_b_combo, self.settings.value("tray/modeB", 2, type=int)
+        )
+        shortcuts.hotkey_toggle_enabled.setChecked(
+            self.settings.value("hotkey/enabled", False, type=bool)
+        )
+        shortcuts.hotkey_toggle_edit.setText(
+            self.settings.value("hotkey/favoriteShortcut", "Ctrl+Alt+F12", type=str)
+        )
+        shortcuts.hotkey_cycle_enabled.setChecked(
+            self.settings.value("hotkey/cycleEnabled", False, type=bool)
+        )
+        shortcuts.hotkey_cycle_edit.setText(
+            self.settings.value("hotkey/cycleShortcut", "Ctrl+Alt+F11", type=str)
+        )
+        shortcuts.hotkey_off_enabled.setChecked(
+            self.settings.value("hotkey/offEnabled", False, type=bool)
+        )
+        shortcuts.hotkey_off_edit.setText(
+            self.settings.value("hotkey/offShortcut", "Ctrl+Alt+F10", type=str)
+        )
+        if not admin.is_windows():
+            shortcuts.start_minimized_checkbox.setEnabled(False)
+
+        telemetry = self.telemetry_view
+        telemetry.telemetry_enabled_checkbox.blockSignals(True)
+        telemetry.telemetry_enabled_checkbox.setChecked(
+            self.settings.value("telemetry/enabled", False, type=bool)
+        )
+        telemetry.telemetry_enabled_checkbox.blockSignals(False)
+        telemetry.interval_combo.blockSignals(True)
+        self._select_combo_value(
+            telemetry.interval_combo,
+            self.settings.value("telemetry/interval", 2, type=int),
+        )
+        telemetry.interval_combo.blockSignals(False)
+        telemetry.pause_in_tray_checkbox.blockSignals(True)
+        telemetry.pause_in_tray_checkbox.setChecked(
+            self.settings.value("telemetry/pauseWhenHidden", True, type=bool)
+        )
+        telemetry.pause_in_tray_checkbox.blockSignals(False)
+
+        config = self.profile_config
+        automation = self.automation_view
+        automation.profiles_enabled.setChecked(config.enabled)
+        automation.source_enabled.setChecked(config.power_source_enabled)
+        automation.respect_manual.setChecked(
+            self.settings.value("profiles/respectManual", True, type=bool)
+        )
+        self._select_combo_value(automation.ac_mode_combo, config.ac_mode)
+        self._select_combo_value(automation.dc_mode_combo, config.dc_mode)
+        automation.process_enabled.setChecked(config.process_rules_enabled)
+        for name, mode in config.process_rules:
+            automation.add_rule_row(name, mode)
+        automation.process_exclusions_edit.setText(", ".join(config.exclusions))
+        self._select_combo_value(
+            automation.process_interval_combo, config.process_interval_seconds
+        )
+        if self._profile_load_error:
+            self._show_status_text(
+                f"Ошибка загрузки профилей: {self._profile_load_error}"
+            )
 
     @staticmethod
-    def _make_mode_combo() -> QComboBox:
-        combo = QComboBox()
-        combo.setPlaceholderText("Выберите режим")
-        for value, label in MODE_LABELS.items():
-            combo.addItem(label, value)
-        combo.setCurrentIndex(-1)
-        return combo
+    def _select_combo_value(combo: QComboBox, value: int) -> None:
+        index = combo.findData(value)
+        combo.setCurrentIndex(max(index, 0))
 
     def set_tray_available(self, available: bool) -> None:
         self._tray_available = available
 
     def set_admin_status(self) -> None:
         elevated = admin.is_admin()
-        self.admin_label.setText(
-            "Права администратора: есть" if elevated else "Права администратора: нет"
-        )
-        self.admin_button.setEnabled(not elevated and admin.is_windows())
+        self.admin_pill.setText("Администратор" if elevated else "Обычный запуск")
+        self.admin_pill.setProperty("state", "active" if elevated else None)
+        self.admin_pill.style().unpolish(self.admin_pill)
+        self.admin_pill.style().polish(self.admin_pill)
         self._emit_status()
 
     def _initialize_optional_features(self) -> None:
-        self.autostart_checkbox.blockSignals(True)
-        self.autostart_checkbox.setChecked(windows_integration.is_autostart_enabled())
-        self.autostart_checkbox.blockSignals(False)
         if not admin.is_windows():
-            self.autostart_checkbox.setEnabled(False)
-            self.hotkey_checkbox.setEnabled(False)
-        hotkey_enabled = self.settings.value("hotkey/enabled", False, type=bool)
-        self.hotkey_checkbox.blockSignals(True)
-        self.hotkey_checkbox.setChecked(hotkey_enabled)
-        self.hotkey_checkbox.blockSignals(False)
+            self.shortcuts_view.hotkey_toggle_enabled.setEnabled(False)
+            self.shortcuts_view.hotkey_cycle_enabled.setEnabled(False)
+            self.shortcuts_view.hotkey_off_enabled.setEnabled(False)
         if admin.is_windows():
             error = self._sync_hotkeys()
             if error:
-                self.status_label.setText(error)
-        if self._profile_load_error:
-            self.status_label.setText(
-                f"Ошибка загрузки профилей: {self._profile_load_error}"
-            )
+                self._show_status_text(error)
 
     def refresh_status(self) -> None:
         self._run_job(self.controller.get_status, self._show_status)
 
     def apply_selected(self, target: str) -> None:
-        ac_value = self._selected_value(self.ac_combo) if target in {"ac", "sync"} else None
-        dc_value = self._selected_value(self.dc_combo) if target in {"dc", "sync"} else None
+        ac_value = (
+            self._selected_value(self.overview_view.ac_combo)
+            if target in {"ac", "sync"}
+            else None
+        )
+        dc_value = (
+            self._selected_value(self.overview_view.dc_combo)
+            if target in {"dc", "sync"}
+            else None
+        )
         if target == "ac":
             dc_value = None
         elif target == "dc":
@@ -294,7 +425,7 @@ class MainWindow(QMainWindow):
     def _apply_values(self, ac_value: int | None, dc_value: int | None) -> None:
         if self._busy or self._shutting_down:
             return
-        self.status_label.setText("Применение настроек…")
+        self._show_status_text("Применение настроек…")
         self._set_state("applying")
         self._run_job(
             lambda: self.controller.apply(ac_value=ac_value, dc_value=dc_value),
@@ -328,18 +459,17 @@ class MainWindow(QMainWindow):
 
     def _show_status(self, status: PowerStatus) -> None:
         self.current_status = status
-        self.scheme_label.setText(
-            f"Активная схема: {status.scheme_name}\n{status.scheme_guid}"
+        self.scheme_pill.setText(f"Схема: {status.scheme_name}")
+        self.overview_view.scheme_label.setText(
+            f"Схема питания: {status.scheme_name}\n{status.scheme_guid}"
         )
-        self.current_values_label.setText(
+        self.overview_view.current_values_label.setText(
             f"Текущие значения: AC {self._format_value(status.ac_value)}"
             f"   ·   DC {self._format_value(status.dc_value)}"
         )
-        self._select_if_supported(self.ac_combo, status.ac_value)
-        self._select_if_supported(self.dc_combo, status.dc_value)
-        self.status_label.setText(
-            self._hotkey_error or "Статус обновлён"
-        )
+        self._select_if_supported(self.overview_view.ac_combo, status.ac_value)
+        self._select_if_supported(self.overview_view.dc_combo, status.dc_value)
+        self._show_status_text(self._hotkey_error or "Статус обновлён")
         self._set_state("ready")
         self._emit_status()
 
@@ -357,7 +487,7 @@ class MainWindow(QMainWindow):
                 if result.actual_dc is not None
                 else "DC —"
             )
-        self.status_label.setText("Применено: " + " · ".join(parts))
+        self._show_status_text("Применено: " + " · ".join(parts))
         self._set_state("ready")
         if (
             self._notification_pending
@@ -370,7 +500,7 @@ class MainWindow(QMainWindow):
     def _handle_error(self, error: Exception) -> None:
         self._notification_pending = None
         logger.error("Operation failed: %s", error)
-        self.status_label.setText(f"Ошибка: {error}")
+        self._show_status_text(f"Ошибка: {error}")
         self._set_state("error")
         self.unhide_button.setVisible(
             isinstance(error, Exception)
@@ -391,24 +521,10 @@ class MainWindow(QMainWindow):
                     f"DC {'записано' if result.dc_written else 'не записано'} "
                     f"(сейчас {actual})"
                 )
-            self.current_values_label.setText("Частичный результат: " + "; ".join(parts))
+            self.overview_view.current_values_label.setText(
+                "Частичный результат: " + "; ".join(parts)
+            )
         QMessageBox.critical(self, "Ошибка CPU Boost Switch", str(error))
-
-    def apply_theme(self, light: bool) -> None:
-        from PySide6.QtWidgets import QApplication
-
-        self._light_theme = light
-        app = QApplication.instance()
-        if app is not None:
-            app.setStyleSheet(LIGHT_STYLE if light else DARK_STYLE)
-        self.theme_button.setText("Тёмная тема" if light else "Светлая тема")
-        self.settings.setValue("theme", "light" if light else "dark")
-
-    def toggle_theme(self) -> None:
-        self.apply_theme(not self._light_theme)
-
-    def theme_is_light(self) -> bool:
-        return self._light_theme
 
     def tray_status_text(self) -> str:
         if self.current_status is None:
@@ -452,6 +568,8 @@ class MainWindow(QMainWindow):
         self.activateWindow()
 
     def show_diagnostics(self) -> None:
+        self._navigate_to(3)
+        self.nav_buttons[3].setChecked(True)
         self._show_diagnostics()
 
     def toggle_favorite_mode(self) -> None:
@@ -587,65 +705,468 @@ class MainWindow(QMainWindow):
         self.stateChanged.emit(state)
         self._emit_status()
 
+    def _show_status_text(self, text: str) -> None:
+        self.sidebar_status_detail.setText(text)
+
     def _set_controls_enabled(self, enabled: bool) -> None:
+        overview = self.overview_view
         for widget in (
-            self.ac_combo,
-            self.dc_combo,
-            self.apply_sync_button,
-            self.apply_ac_button,
-            self.apply_dc_button,
-            self.refresh_button,
-            self.theme_button,
-            self.diagnostics_button,
-            self.preferences_button,
+            overview.ac_combo,
+            overview.dc_combo,
+            overview.apply_sync_button,
+            overview.ac_apply_button,
+            overview.dc_apply_button,
+            overview.refresh_button,
             self.unhide_button,
         ):
             widget.setEnabled(enabled)
-        self.admin_button.setEnabled(
-            enabled and not admin.is_admin() and admin.is_windows()
-        )
-        self.autostart_checkbox.setEnabled(enabled and admin.is_windows())
-        self.hotkey_checkbox.setEnabled(enabled and admin.is_windows())
 
     def _set_autostart(self, enabled: bool) -> None:
+        checkbox = self.shortcuts_view.start_minimized_checkbox
         if enabled and not self._tray_available:
-            self.autostart_checkbox.blockSignals(True)
-            self.autostart_checkbox.setChecked(False)
-            self.autostart_checkbox.blockSignals(False)
+            checkbox.blockSignals(True)
+            checkbox.setChecked(False)
+            checkbox.blockSignals(False)
             self._show_warning(
                 "Автозапуск свёрнутым недоступен: системный трей не обнаружен."
             )
             return
         try:
             windows_integration.set_autostart(enabled)
-            self.status_label.setText(
+            self._show_status_text(
                 "Автозапуск включён: приложение будет свёрнуто в трей."
                 if enabled
                 else "Автозапуск отключён."
             )
         except OSError as exc:
-            self.autostart_checkbox.blockSignals(True)
-            self.autostart_checkbox.setChecked(not enabled)
-            self.autostart_checkbox.blockSignals(False)
+            checkbox.blockSignals(True)
+            checkbox.setChecked(not enabled)
+            checkbox.blockSignals(False)
             self._show_warning(f"Не удалось изменить автозапуск: {exc}")
 
-    def _set_hotkey_enabled(self, enabled: bool) -> None:
-        self.settings.setValue("hotkey/enabled", enabled)
-        error = self._sync_hotkeys()
-        if error:
-            self.settings.setValue("hotkey/enabled", not enabled)
-            self.hotkey_checkbox.blockSignals(True)
-            self.hotkey_checkbox.setChecked(not enabled)
-            self.hotkey_checkbox.blockSignals(False)
-            if enabled:
-                self._sync_hotkeys()
-            self.status_label.setText(error)
+    def _add_process_rule(self) -> None:
+        view = self.automation_view
+        name = view.process_name_edit.text().strip()
+        if not name:
             return
-        self.status_label.setText(
-            "Глобальные горячие клавиши обновлены."
-            if self._registered_hotkeys
-            else "Глобальные горячие клавиши отключены."
+        mode = view.process_mode_combo.currentData()
+        if not isinstance(mode, int):
+            return
+        view.add_rule_row(name, mode)
+        view.process_name_edit.clear()
+
+    def _remove_process_rule(self) -> None:
+        view = self.automation_view
+        row = view.process_list.currentRow()
+        if row >= 0:
+            view.process_list.takeItem(row)
+
+    def _save_shortcuts_settings(self) -> None:
+        view = self.shortcuts_view
+        shortcuts = (
+            (view.hotkey_toggle_enabled, view.hotkey_toggle_edit),
+            (view.hotkey_cycle_enabled, view.hotkey_cycle_edit),
+            (view.hotkey_off_enabled, view.hotkey_off_edit),
         )
+        active = []
+        for enabled, edit in shortcuts:
+            if enabled.isChecked():
+                try:
+                    active.append(windows_integration.parse_hotkey(edit.text()))
+                except ValueError as exc:
+                    view.hotkey_conflict_label.setText(str(exc))
+                    return
+        if len(active) != len(set(active)):
+            view.hotkey_conflict_label.setText(
+                "Включённые горячие клавиши не должны повторяться."
+            )
+            return
+        view.hotkey_conflict_label.setText("")
+
+        values = {
+            "tray/quickToggle": view.quick_toggle_checkbox.isChecked(),
+            "tray/modeA": view.mode_a_combo.currentData(),
+            "tray/modeB": view.mode_b_combo.currentData(),
+            "tray/toastOnToggle": view.toast_checkbox.isChecked(),
+            "notifications/enabled": view.notifications_checkbox.isChecked(),
+            "hotkey/enabled": view.hotkey_toggle_enabled.isChecked(),
+            "hotkey/favoriteShortcut": view.hotkey_toggle_edit.text().strip(),
+            "hotkey/cycleEnabled": view.hotkey_cycle_enabled.isChecked(),
+            "hotkey/cycleShortcut": view.hotkey_cycle_edit.text().strip(),
+            "hotkey/offEnabled": view.hotkey_off_enabled.isChecked(),
+            "hotkey/offShortcut": view.hotkey_off_edit.text().strip(),
+        }
+        for key, value in values.items():
+            self.settings.setValue(key, value)
+
+        if admin.is_windows():
+            self._set_autostart(view.start_minimized_checkbox.isChecked())
+
+        error = self._sync_hotkeys()
+        self._emit_status()
+        if error:
+            view.hotkey_conflict_label.setText(error)
+            self._show_status_text(error)
+        else:
+            self._show_status_text("Настройки трея и горячих клавиш сохранены.")
+
+    def _save_automation_settings(self) -> None:
+        view = self.automation_view
+        try:
+            profile = ProfileConfig.from_json(
+                {
+                    "enabled": view.profiles_enabled.isChecked(),
+                    "power_source": {
+                        "enabled": view.source_enabled.isChecked(),
+                        "ac_mode": view.ac_mode_combo.currentData(),
+                        "dc_mode": view.dc_mode_combo.currentData(),
+                    },
+                    "processes": {
+                        "enabled": view.process_enabled.isChecked(),
+                        "rules": [
+                            {"exe": name, "mode": mode}
+                            for name, mode in view.rules()
+                        ],
+                        "exclusions": [
+                            item.strip()
+                            for item in view.process_exclusions_edit.text().split(",")
+                            if item.strip()
+                        ],
+                    },
+                    "process_interval_seconds": view.process_interval_combo.currentData(),
+                }
+            )
+            self.profile_store.save(profile)
+        except (OSError, TypeError, ValueError) as exc:
+            self._show_warning(f"Не удалось сохранить профили: {exc}")
+            return
+        self.profile_config = profile
+        # "Respect manual overrides" is currently a soft, UI-only preference:
+        # it is persisted and read back, but ProfileApplicator.reconcile()
+        # already avoids overwriting user changes via baseline tracking, so
+        # no additional enforcement is implemented yet.
+        self.settings.setValue(
+            "profiles/respectManual", view.respect_manual.isChecked()
+        )
+        self._configure_profile_monitor()
+        self.sidebar_status_title.setText(
+            "Автопрофили включены" if profile.enabled else "Автопрофили выключены"
+        )
+        self._show_status_text("Настройки автоматизации сохранены.")
+        self._poll_profile()
+
+    def _on_telemetry_settings_changed(self, *_args) -> None:
+        view = self.telemetry_view
+        self.settings.setValue(
+            "telemetry/enabled", view.telemetry_enabled_checkbox.isChecked()
+        )
+        interval = view.interval_combo.currentData()
+        if isinstance(interval, int):
+            self.settings.setValue("telemetry/interval", interval)
+        self.settings.setValue(
+            "telemetry/pauseWhenHidden", view.pause_in_tray_checkbox.isChecked()
+        )
+        self._configure_telemetry()
+
+    def _unhide_perfboostmode(self) -> None:
+        if self._busy:
+            self._show_warning("Дождитесь завершения текущей операции.")
+            return
+        if not admin.is_admin():
+            self._show_warning(
+                "Изменение видимости требует прав администратора. "
+                "Используйте кнопку UAC, затем подтвердите действие повторно."
+            )
+            return
+        answer = QMessageBox.warning(
+            self,
+            "Разблокировать PERFBOOSTMODE?",
+            "Windows скроет этот параметр по умолчанию. Продолжение явно "
+            "изменит его видимость в powercfg; автоматически ничего не меняется.\n\n"
+            "Обратная команда: powercfg /attributes "
+            "54533251-82be-4824-96c1-47b60b740d00 "
+            "be337238-0d82-4146-a960-4f3749d470c7 +ATTRIB_HIDE",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._run_job(
+            self.controller.unhide_perfboostmode,
+            lambda _result: self._unhide_succeeded(),
+        )
+
+    def _unhide_succeeded(self) -> None:
+        self.unhide_button.hide()
+        self._show_status_text(
+            "Видимость изменена. Обновление параметра PERFBOOSTMODE…"
+        )
+        self.refresh_status()
+
+    def _show_diagnostics(self) -> None:
+        commands = recent_power_commands(self.log_path)
+        report = (
+            "CPU Boost Switch — отчёт диагностики\n"
+            f"Создано: {datetime.now().astimezone().isoformat(timespec='seconds')}\n"
+            f"Журнал: {self.log_path}\n\n"
+            + ("\n".join(commands) if commands else "Команды powercfg ещё не выполнялись.")
+        )
+        self.telemetry_view.log_view.setPlainText(report)
+        self._last_report = report
+
+    def _copy_report(self) -> None:
+        self._show_diagnostics()
+        QGuiApplication.clipboard().setText(getattr(self, "_last_report", ""))
+        self._show_status_text("Отчёт диагностики скопирован.")
+
+    def _export_power_scheme(self) -> None:
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Экспортировать активную схему питания",
+            "power-scheme-backup.pow",
+            "Схема электропитания (*.pow)",
+        )
+        if not file_path:
+            return
+        self._run_job(
+            lambda: self.controller.export_active_scheme(file_path),
+            self._power_scheme_exported,
+        )
+
+    def _power_scheme_exported(self, file_path: Path) -> None:
+        QMessageBox.information(
+            self, "Резервная копия создана", f"Схема сохранена:\n{file_path}"
+        )
+
+    def _import_power_scheme(self) -> None:
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Выбрать резервную копию схемы",
+            "",
+            "Схема электропитания (*.pow)",
+        )
+        if not file_path:
+            return
+        answer = QMessageBox.warning(
+            self,
+            "Восстановить схему питания?",
+            "Схема будет импортирована как отдельная схема и активирована. "
+            "Продолжить?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._run_job(
+            lambda: self.controller.import_power_scheme(file_path),
+            self._power_scheme_imported,
+        )
+
+    def _power_scheme_imported(self, scheme_guid: str) -> None:
+        QMessageBox.information(
+            self,
+            "Схема восстановлена",
+            f"Импортированная схема активирована:\n{scheme_guid}",
+        )
+        self.refresh_status()
+
+    def _configure_telemetry(self) -> None:
+        enabled = self.settings.value("telemetry/enabled", False, type=bool)
+        interval = self.settings.value("telemetry/interval", 2, type=int)
+        self._telemetry_timer.setInterval(interval * 1000)
+        if enabled and admin.is_windows():
+            self._set_telemetry_cards("--", "--", "--")
+            self._telemetry_timer.start()
+            self._poll_telemetry()
+        else:
+            self._telemetry_timer.stop()
+            self.telemetry_sample = None
+            self._telemetry_error = ""
+            self._set_telemetry_cards("--", "--", "--")
+        self._emit_status()
+
+    def _set_telemetry_cards(self, clock: str, load: str, temp: str) -> None:
+        for view in (self.overview_view, self.telemetry_view):
+            view.clock_value_label.setText(clock)
+            view.load_value_label.setText(load)
+            view.temp_value_label.setText(temp)
+
+    def _poll_telemetry(self) -> None:
+        if self._shutting_down or self._telemetry_workers:
+            return
+        if (
+            self.settings.value("telemetry/pauseWhenHidden", True, type=bool)
+            and not self.isVisible()
+        ):
+            return
+        worker = Worker(read_telemetry)
+        self._telemetry_workers.add(worker)
+        worker.signals.result.connect(self._telemetry_updated)
+        worker.signals.error.connect(self._telemetry_failed)
+        worker.signals.finished.connect(
+            lambda current=worker: self._telemetry_workers.discard(current)
+        )
+        self._source_pool.start(worker)
+
+    def _telemetry_updated(self, sample: TelemetrySample) -> None:
+        self.telemetry_sample = sample
+        self._telemetry_error = ""
+        frequency = (
+            f"{sample.frequency_mhz:.0f}"
+            if sample.frequency_mhz is not None
+            else "--"
+        )
+        usage = (
+            f"{sample.usage_percent:.0f}"
+            if sample.usage_percent is not None
+            else "--"
+        )
+        self._set_telemetry_cards(
+            frequency, usage, self._format_package_temp(sample.package_temp_c)
+        )
+        self._emit_status()
+
+    @staticmethod
+    def _format_package_temp(value: float | None) -> str:
+        if value is None:
+            return "--"
+        return f"{value:.0f}"
+
+    def _telemetry_failed(self, error: Exception) -> None:
+        message = str(error)
+        if message != self._telemetry_error:
+            logger.warning("CPU telemetry read failed: %s", error)
+        self._telemetry_error = message
+        self._set_telemetry_cards("--", "--", "--")
+        self._emit_status()
+
+    def _configure_profile_monitor(self) -> None:
+        self._profile_timer.stop()
+        if admin.is_windows() and (
+            self.profile_config.enabled or self.profile_applicator.has_state
+        ):
+            self._profile_timer.setInterval(
+                self.profile_config.process_interval_seconds * 1000
+            )
+            self._profile_timer.start()
+
+    def _poll_profile(self) -> None:
+        if (
+            self._shutting_down
+            or self._busy
+            or not admin.is_windows()
+            or (
+                not self.profile_config.enabled
+                and not self.profile_applicator.has_state
+            )
+        ):
+            return
+        self._run_job(
+            self._run_profile_cycle,
+            self._profile_cycle_completed,
+            self._profile_cycle_failed,
+        )
+
+    def _run_profile_cycle(self) -> PowerStatus:
+        status = self.controller.get_status()
+        source = windows_integration.get_power_source()
+        processes = (
+            windows_integration.running_process_names()
+            if self.profile_config.enabled
+            and self.profile_config.process_rules_enabled
+            else set()
+        )
+        desired = desired_profile_modes(self.profile_config, source, processes)
+        changed = self.profile_applicator.reconcile(
+            status, desired, self.controller.apply
+        )
+        return self.controller.get_status() if changed else status
+
+    def _profile_cycle_completed(self, status: PowerStatus) -> None:
+        self._show_status(status)
+
+    def _profile_cycle_failed(self, error: Exception) -> None:
+        logger.error("Automatic profile update failed: %s", error)
+        self._show_status_text(f"Ошибка автоматического профиля: {error}")
+        self._set_state("error")
+
+    def _poll_power_source(self) -> None:
+        if self._shutting_down or self._source_workers:
+            return
+        worker = Worker(windows_integration.get_power_source)
+        self._source_workers.add(worker)
+        worker.signals.result.connect(self._power_source_changed)
+        worker.signals.error.connect(self._handle_power_source_error)
+        worker.signals.finished.connect(
+            lambda current=worker: self._source_workers.discard(current)
+        )
+        self._source_pool.start(worker)
+
+    def _power_source_changed(self, source_is_ac: bool | None) -> None:
+        previous = self._last_power_source
+        had_error = self._power_source_error
+        self._power_source_error = False
+        self._last_power_source = source_is_ac
+        if source_is_ac is None:
+            self.overview_view.power_source_label.setText("Источник: неизвестен")
+            self._emit_status()
+            return
+        self.overview_view.power_source_label.setText(
+            "Источник: сеть (AC)" if source_is_ac else "Источник: батарея (DC)"
+        )
+        self._emit_status()
+        if had_error or (previous is not None and previous != source_is_ac):
+            logger.info("Power source changed to %s", "AC" if source_is_ac else "DC")
+            if self.profile_config.enabled or self.profile_applicator.has_state:
+                self._poll_profile()
+            else:
+                self.refresh_status()
+
+    def _handle_power_source_error(self, error: Exception) -> None:
+        logger.warning("Unable to read Windows power source: %s", error)
+        self._power_source_error = True
+        self.overview_view.power_source_label.setText(
+            "Источник: ошибка чтения; последнее значение может устареть"
+        )
+        self._emit_status()
+
+    @staticmethod
+    def _selected_value(combo: QComboBox) -> int | None:
+        value = combo.currentData()
+        return value if isinstance(value, int) else None
+
+    @staticmethod
+    def _select_if_supported(combo: QComboBox, value: int) -> None:
+        if value in MODE_LABELS:
+            combo.setCurrentIndex(combo.findData(value))
+        else:
+            combo.setCurrentIndex(-1)
+
+    @staticmethod
+    def _format_value(value: int | None) -> str:
+        if value is None:
+            return "неизвестно"
+        if value in MODE_LABELS:
+            return MODE_LABELS[value]
+        return f"неизвестно ({value}, 0x{value:08X})"
+
+    @staticmethod
+    def _format_tooltip_value(value: int | None) -> str:
+        short_labels = {
+            0: "выкл",
+            1: "вкл",
+            2: "агресс",
+            3: "эконом",
+            4: "эконом+агресс",
+            5: "агресс+частота",
+            6: "эконом+агресс+частота",
+        }
+        if value is None:
+            return "?"
+        return f"{value} {short_labels.get(value, 'неизвестно')}"
+
+    def _show_warning(self, message: str) -> None:
+        QMessageBox.warning(self, "CPU Boost Switch", message)
 
     def _sync_hotkeys(self) -> str | None:
         if self._registered_hotkeys:
@@ -706,367 +1227,11 @@ class MainWindow(QMainWindow):
         self._hotkey_error = ""
         return None
 
-    def _open_preferences(self) -> None:
-        try:
-            config = self.profile_store.load()
-        except (OSError, TypeError, ValueError) as exc:
-            self._show_warning(f"Не удалось загрузить профили: {exc}")
-            return
-        dialog = PreferencesDialog(
-            self.settings, self.profile_store, config, self
-        )
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-        self.profile_config = dialog.profile_config
-        self.hotkey_checkbox.blockSignals(True)
-        self.hotkey_checkbox.setChecked(
-            self.settings.value("hotkey/enabled", False, type=bool)
-        )
-        self.hotkey_checkbox.blockSignals(False)
-        error = self._sync_hotkeys()
-        self._configure_telemetry()
-        self._configure_profile_monitor()
-        self._emit_status()
-        if error:
-            self.status_label.setText(error)
-            self._show_warning(error)
-        else:
-            self.status_label.setText("Настройки сохранены.")
-        self._poll_profile()
-
-    def _unhide_perfboostmode(self) -> None:
-        if self._busy:
-            self._show_warning("Дождитесь завершения текущей операции.")
-            return
-        if not admin.is_admin():
-            self._show_warning(
-                "Изменение видимости требует прав администратора. "
-                "Используйте кнопку UAC, затем подтвердите действие повторно."
-            )
-            return
-        answer = QMessageBox.warning(
-            self,
-            "Разблокировать PERFBOOSTMODE?",
-            "Windows скроет этот параметр по умолчанию. Продолжение явно "
-            "изменит его видимость в powercfg; автоматически ничего не меняется.\n\n"
-            "Обратная команда: powercfg /attributes "
-            "54533251-82be-4824-96c1-47b60b740d00 "
-            "be337238-0d82-4146-a960-4f3749d470c7 +ATTRIB_HIDE",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
-            return
-        self._run_job(
-            self.controller.unhide_perfboostmode,
-            lambda _result: self._unhide_succeeded(),
-        )
-
-    def _unhide_succeeded(self) -> None:
-        self.unhide_button.hide()
-        self.status_label.setText(
-            "Видимость изменена. Обновление параметра PERFBOOSTMODE…"
-        )
-        self.refresh_status()
-
-    def _show_diagnostics(self) -> None:
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Последние команды powercfg")
-        dialog.resize(860, 500)
-        layout = QVBoxLayout(dialog)
-        output = QPlainTextEdit(dialog)
-        output.setReadOnly(True)
-        commands = recent_power_commands(self.log_path)
-        report = (
-            "CPU Boost Switch — отчёт диагностики\n"
-            f"Создано: {datetime.now().astimezone().isoformat(timespec='seconds')}\n"
-            f"Журнал: {self.log_path}\n\n"
-            + ("\n".join(commands) if commands else "Команды powercfg ещё не выполнялись.")
-        )
-        output.setPlainText(report)
-        layout.addWidget(output)
-        actions = QHBoxLayout()
-        copy_button = QPushButton("Копировать отчёт")
-        copy_button.clicked.connect(lambda: self._copy_report(report))
-        export_button = QPushButton("Экспорт схемы…")
-        export_button.clicked.connect(self._export_power_scheme)
-        import_button = QPushButton("Восстановить схему…")
-        import_button.clicked.connect(self._import_power_scheme)
-        actions.addWidget(copy_button)
-        actions.addWidget(export_button)
-        actions.addWidget(import_button)
-        layout.addLayout(actions)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        buttons.rejected.connect(dialog.reject)
-        buttons.accepted.connect(dialog.accept)
-        layout.addWidget(buttons)
-        dialog.exec()
-
-    def _copy_report(self, report: str) -> None:
-        QGuiApplication.clipboard().setText(report)
-        self.status_label.setText("Отчёт диагностики скопирован.")
-
-    def _export_power_scheme(self) -> None:
-        file_path, _ = QFileDialog.getSaveFileName(
-            self,
-            "Экспортировать активную схему питания",
-            "power-scheme-backup.pow",
-            "Схема электропитания (*.pow)",
-        )
-        if not file_path:
-            return
-        self._run_job(
-            lambda: self.controller.export_active_scheme(file_path),
-            self._power_scheme_exported,
-        )
-
-    def _power_scheme_exported(self, file_path: Path) -> None:
-        QMessageBox.information(
-            self, "Резервная копия создана", f"Схема сохранена:\n{file_path}"
-        )
-
-    def _import_power_scheme(self) -> None:
-        file_path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Выбрать резервную копию схемы",
-            "",
-            "Схема электропитания (*.pow)",
-        )
-        if not file_path:
-            return
-        answer = QMessageBox.warning(
-            self,
-            "Восстановить схему питания?",
-            "Схема будет импортирована как отдельная схема и активирована. "
-            "Продолжить?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
-            return
-        self._run_job(
-            lambda: self.controller.import_power_scheme(file_path),
-            self._power_scheme_imported,
-        )
-
-    def _power_scheme_imported(self, scheme_guid: str) -> None:
-        QMessageBox.information(
-            self,
-            "Схема восстановлена",
-            f"Импортированная схема активирована:\n{scheme_guid}",
-        )
-        self.refresh_status()
-
-    def _configure_telemetry(self) -> None:
-        enabled = self.settings.value("telemetry/enabled", False, type=bool)
-        interval = self.settings.value("telemetry/interval", 2, type=int)
-        self._telemetry_timer.setInterval(interval * 1000)
-        if enabled and admin.is_windows():
-            self.telemetry_label.setText(
-                "Телеметрия включена. Частота — оценка, не гарантия фактических тактов."
-            )
-            self.package_temp_label.setText("Температура процессора: -- °C")
-            self.package_temp_label.show()
-            self._telemetry_timer.start()
-            self._poll_telemetry()
-        else:
-            self._telemetry_timer.stop()
-            self.telemetry_sample = None
-            self._telemetry_error = ""
-            self.telemetry_label.setText("Телеметрия выключена")
-            self.package_temp_label.hide()
-        self._emit_status()
-
-    def _poll_telemetry(self) -> None:
-        if self._shutting_down or self._telemetry_workers:
-            return
-        if (
-            self.settings.value("telemetry/pauseWhenHidden", True, type=bool)
-            and not self.isVisible()
-        ):
-            self.telemetry_label.setText("Телеметрия приостановлена: окно скрыто")
-            return
-        worker = Worker(read_telemetry)
-        self._telemetry_workers.add(worker)
-        worker.signals.result.connect(self._telemetry_updated)
-        worker.signals.error.connect(self._telemetry_failed)
-        worker.signals.finished.connect(
-            lambda current=worker: self._telemetry_workers.discard(current)
-        )
-        self._source_pool.start(worker)
-
-    def _telemetry_updated(self, sample: TelemetrySample) -> None:
-        self.telemetry_sample = sample
-        self._telemetry_error = ""
-        frequency = (
-            f"{sample.frequency_mhz:.0f} MHz"
-            if sample.frequency_mhz is not None
-            else "неизвестна"
-        )
-        usage = (
-            f"{sample.usage_percent:.0f}%"
-            if sample.usage_percent is not None
-            else "сбор данных…"
-        )
-        self.telemetry_label.setText(
-            f"Оценка частоты CPU: {frequency} · загрузка: {usage}. "
-            "Частота не гарантирует фактические такты."
-        )
-        self.package_temp_label.setText(self._format_package_temp(sample.package_temp_c))
-        self._emit_status()
-
-    @staticmethod
-    def _format_package_temp(value: float | None) -> str:
-        if value is None:
-            return "Температура процессора: -- °C (нет данных)"
-        return f"Температура процессора: {value:5.1f} °C"
-
-    def _telemetry_failed(self, error: Exception) -> None:
-        message = str(error)
-        if message != self._telemetry_error:
-            logger.warning("CPU telemetry read failed: %s", error)
-        self._telemetry_error = message
-        self.telemetry_label.setText(f"Ошибка телеметрии: {error}")
-        self.package_temp_label.setText(self._format_package_temp(None))
-        self._emit_status()
-
-    def _configure_profile_monitor(self) -> None:
-        self._profile_timer.stop()
-        if admin.is_windows() and (
-            self.profile_config.enabled or self.profile_applicator.has_state
-        ):
-            self._profile_timer.setInterval(
-                self.profile_config.process_interval_seconds * 1000
-            )
-            self._profile_timer.start()
-
-    def _poll_profile(self) -> None:
-        if (
-            self._shutting_down
-            or self._busy
-            or not admin.is_windows()
-            or (
-                not self.profile_config.enabled
-                and not self.profile_applicator.has_state
-            )
-        ):
-            return
-        self._run_job(
-            self._run_profile_cycle,
-            self._profile_cycle_completed,
-            self._profile_cycle_failed,
-        )
-
-    def _run_profile_cycle(self) -> PowerStatus:
-        status = self.controller.get_status()
-        source = windows_integration.get_power_source()
-        processes = (
-            windows_integration.running_process_names()
-            if self.profile_config.enabled
-            and self.profile_config.process_rules_enabled
-            else set()
-        )
-        desired = desired_profile_modes(self.profile_config, source, processes)
-        changed = self.profile_applicator.reconcile(
-            status, desired, self.controller.apply
-        )
-        return self.controller.get_status() if changed else status
-
-    def _profile_cycle_completed(self, status: PowerStatus) -> None:
-        self._show_status(status)
-
-    def _profile_cycle_failed(self, error: Exception) -> None:
-        logger.error("Automatic profile update failed: %s", error)
-        self.status_label.setText(f"Ошибка автоматического профиля: {error}")
-        self._set_state("error")
-
-    def _poll_power_source(self) -> None:
-        if self._shutting_down or self._source_workers:
-            return
-        worker = Worker(windows_integration.get_power_source)
-        self._source_workers.add(worker)
-        worker.signals.result.connect(self._power_source_changed)
-        worker.signals.error.connect(self._handle_power_source_error)
-        worker.signals.finished.connect(
-            lambda current=worker: self._source_workers.discard(current)
-        )
-        self._source_pool.start(worker)
-
-    def _power_source_changed(self, source_is_ac: bool | None) -> None:
-        previous = self._last_power_source
-        had_error = self._power_source_error
-        self._power_source_error = False
-        self._last_power_source = source_is_ac
-        if source_is_ac is None:
-            self.power_source_label.setText("Источник питания: неизвестен")
-            self._emit_status()
-            return
-        self.power_source_label.setText(
-            "Источник питания: сеть (AC)"
-            if source_is_ac
-            else "Источник питания: батарея (DC)"
-        )
-        self._emit_status()
-        if had_error or (previous is not None and previous != source_is_ac):
-            logger.info("Power source changed to %s", "AC" if source_is_ac else "DC")
-            if self.profile_config.enabled or self.profile_applicator.has_state:
-                self._poll_profile()
-            else:
-                self.refresh_status()
-
-    def _handle_power_source_error(self, error: Exception) -> None:
-        logger.warning("Unable to read Windows power source: %s", error)
-        self._power_source_error = True
-        self.power_source_label.setText(
-            "Источник питания: ошибка чтения; последнее значение может устареть"
-        )
-        self._emit_status()
-
-    @staticmethod
-    def _selected_value(combo: QComboBox) -> int | None:
-        value = combo.currentData()
-        return value if isinstance(value, int) else None
-
-    @staticmethod
-    def _select_if_supported(combo: QComboBox, value: int) -> None:
-        if value in MODE_LABELS:
-            combo.setCurrentIndex(combo.findData(value))
-        else:
-            combo.setCurrentIndex(-1)
-
-    @staticmethod
-    def _format_value(value: int | None) -> str:
-        if value is None:
-            return "неизвестно"
-        if value in MODE_LABELS:
-            return MODE_LABELS[value]
-        return f"неизвестно ({value}, 0x{value:08X})"
-
-    @staticmethod
-    def _format_tooltip_value(value: int | None) -> str:
-        short_labels = {
-            0: "выкл",
-            1: "вкл",
-            2: "агресс",
-            3: "эконом",
-            4: "эконом+агресс",
-            5: "агресс+частота",
-            6: "эконом+агресс+частота",
-        }
-        if value is None:
-            return "?"
-        return f"{value} {short_labels.get(value, 'неизвестно')}"
-
-    def _show_warning(self, message: str) -> None:
-        QMessageBox.warning(self, "CPU Boost Switch", message)
-
     def closeEvent(self, event) -> None:
         if self._shutting_down or not self._tray_available:
             event.accept()
             if not self._shutting_down:
                 self.shutdown()
-                from PySide6.QtWidgets import QApplication
-
                 QApplication.quit()
             return
         event.ignore()

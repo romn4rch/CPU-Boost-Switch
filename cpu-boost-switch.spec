@@ -6,7 +6,10 @@ a = Analysis(
     [os.path.join(SPECPATH, "app", "main.py")],
     pathex=[SPECPATH],
     binaries=[],
-    datas=[(os.path.join(SPECPATH, "assets", "cpu-boost-switch.ico"), "assets")],
+    datas=[
+        (os.path.join(SPECPATH, "assets", "cpu-boost-switch.ico"), "assets"),
+        (os.path.join(SPECPATH, "app", "ui", "theme.qss"), os.path.join("app", "ui")),
+    ],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
