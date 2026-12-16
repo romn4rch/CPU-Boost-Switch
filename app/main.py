@@ -27,7 +27,7 @@ def build_restart_failure_error(original: OSError) -> OSError:
     ``from`` for diagnostics.
     """
     return OSError(
-        f"{original} (дополнительно не удалось восстановить сервер приложения)"
+        f"{original} (additionally, the application server could not be restored)"
     )
 
 

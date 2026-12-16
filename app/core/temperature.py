@@ -57,7 +57,7 @@ def _ensure_computer():
             computer.Open()
             _computer = computer
         except Exception as exc:  # noqa: BLE001 - never crash the app
-            _log_once(f"недоступен ({exc})")
+            _log_once(f"unavailable ({exc})")
             _computer = None
     return _computer
 
@@ -91,7 +91,7 @@ def read_package_temperature_c() -> float | None:
                     best = float(value)
         return best
     except Exception as exc:  # noqa: BLE001 - sensors must never crash the UI
-        _log_once(f"ошибка чтения ({exc})")
+        _log_once(f"read error ({exc})")
         return None
 
 

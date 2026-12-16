@@ -33,7 +33,7 @@ class _ProcessorPowerInfo(ctypes.Structure):
 
 def read_telemetry() -> TelemetrySample:
     if os.name != "nt":
-        raise OSError("Телеметрия доступна только в Windows.")
+        raise OSError("Telemetry is only available on Windows.")
     frequencies = _read_frequencies()
     usage = _read_cpu_usage()
     return TelemetrySample(
@@ -77,7 +77,7 @@ def _read_frequencies() -> list[int]:
         ctypes.sizeof(results),
     )
     if status != 0:
-        raise OSError(f"NtPowerInformation завершился с кодом {status}.")
+        raise OSError(f"NtPowerInformation failed with code {status}.")
     return [int(item.current_mhz) for item in results if item.current_mhz]
 
 

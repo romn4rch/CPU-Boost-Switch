@@ -39,7 +39,7 @@ def autostart_command() -> str:
 
 def set_autostart(enabled: bool) -> None:
     if os.name != "nt":
-        raise OSError("Автозапуск поддерживается только в Windows.")
+        raise OSError("Autostart is only supported on Windows.")
     import winreg
 
     with winreg.OpenKey(
@@ -74,10 +74,10 @@ def is_autostart_enabled() -> bool:
 
 def parse_hotkey(shortcut: str) -> tuple[int, int]:
     if not isinstance(shortcut, str) or not shortcut.strip():
-        raise ValueError("Введите сочетание клавиш.")
+        raise ValueError("Enter a key combination.")
     parts = [part.strip().casefold() for part in shortcut.split("+")]
     if len(parts) < 2 or any(not part for part in parts):
-        raise ValueError("Сочетание должно содержать модификатор и клавишу.")
+        raise ValueError("The combination must contain a modifier and a key.")
     modifiers = 0
     modifier_bits = {
         "ctrl": MOD_CONTROL,
@@ -91,12 +91,12 @@ def parse_hotkey(shortcut: str) -> tuple[int, int]:
     for part in parts:
         if part in modifier_bits:
             if modifiers & modifier_bits[part]:
-                raise ValueError("Модификатор указан дважды.")
+                raise ValueError("A modifier is specified twice.")
             modifiers |= modifier_bits[part]
         else:
             key_parts.append(part)
     if not modifiers or len(key_parts) != 1:
-        raise ValueError("Нужно указать модификатор(ы) и ровно одну клавишу.")
+        raise ValueError("Specify modifier(s) and exactly one key.")
     key = key_parts[0].upper()
     if len(key) == 1 and key.isascii() and key.isalnum():
         virtual_key = ord(key)
@@ -113,7 +113,7 @@ def parse_hotkey(shortcut: str) -> tuple[int, int]:
             "PAGEDOWN": 0x22,
         }.get(key)
         if virtual_key is None:
-            raise ValueError(f"Неподдерживаемая клавиша: {key}.")
+            raise ValueError(f"Unsupported key: {key}.")
     return modifiers, virtual_key
 
 
@@ -158,7 +158,7 @@ def running_process_names() -> set[str]:
     )
     if result.returncode:
         detail = result.stderr.decode(errors="replace").strip()
-        raise OSError(f"Не удалось получить список процессов: {detail}")
+        raise OSError(f"Could not list processes: {detail}")
     output = result.stdout.decode(errors="replace")
     return {row[0].casefold() for row in csv.reader(output.splitlines()) if row}
 

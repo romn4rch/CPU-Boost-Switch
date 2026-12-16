@@ -31,7 +31,7 @@ class SingleInstance(QObject):
             if self._notify_existing():
                 return False
             raise RuntimeError(
-                "Приложение уже запущено, но не удалось связаться с его окном."
+                "The app is already running, but its window could not be reached."
             )
         self._owns_lock = True
 
@@ -46,7 +46,7 @@ class SingleInstance(QObject):
         self.lock_file.unlock()
         self._owns_lock = False
         raise RuntimeError(
-            f"Не удалось создать сервер единственного экземпляра "
+            f"Could not create the single-instance server "
             f"'{self.server_name}': {self.server.errorString()}"
         )
 
@@ -85,7 +85,7 @@ class SingleInstance(QObject):
             error = client.errorString()
             client.disconnectFromServer()
             client.deleteLater()
-            raise RuntimeError(f"Не удалось отправить запрос уже запущенному окну: {error}")
+            raise RuntimeError(f"Could not send the request to the running window: {error}")
         client.flush()
         client.disconnectFromServer()
         client.deleteLater()

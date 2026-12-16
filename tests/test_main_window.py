@@ -122,10 +122,10 @@ class MainWindowHotkeyTrayModeTests(unittest.TestCase):
         self.assertIn(f"v{__version__}", self.window.windowTitle())
         with patch("app.ui.main_window.admin.is_admin", return_value=False):
             self.window.set_admin_status()
-            self.assertEqual(self.window.admin_pill.text(), "Обычный запуск")
+            self.assertEqual(self.window.admin_pill.text(), "Standard user")
         with patch("app.ui.main_window.admin.is_admin", return_value=True):
             self.window.set_admin_status()
-            self.assertEqual(self.window.admin_pill.text(), "Администратор")
+            self.assertEqual(self.window.admin_pill.text(), "Admin Active")
 
 
 if __name__ == "__main__":

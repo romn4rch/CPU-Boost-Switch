@@ -27,12 +27,12 @@ class ProfileConfig:
     @classmethod
     def from_json(cls, data: Any) -> ProfileConfig:
         if not isinstance(data, dict):
-            raise TypeError("Файл профилей должен содержать JSON-объект.")
+            raise TypeError("The profiles file must contain a JSON object.")
         enabled = _boolean(data, "enabled", False)
         source = data.get("power_source", {})
         processes = data.get("processes", {})
         if not isinstance(source, dict) or not isinstance(processes, dict):
-            raise TypeError("Разделы power_source и processes должны быть объектами.")
+            raise TypeError("The power_source and processes sections must be objects.")
 
         source_enabled = _boolean(source, "enabled", False)
         process_enabled = _boolean(processes, "enabled", False)
@@ -40,21 +40,21 @@ class ProfileConfig:
         dc_mode = _mode(source.get("dc_mode", 0), "DC")
         interval = data.get("process_interval_seconds", 15)
         if isinstance(interval, bool) or interval not in (5, 10, 15, 30, 60):
-            raise ValueError("Интервал проверки процессов должен быть 5–60 секунд.")
+            raise ValueError("The process polling interval must be 5–60 seconds.")
 
         rules_data = processes.get("rules", [])
         excludes_data = processes.get("exclusions", [])
         if not isinstance(rules_data, list) or not isinstance(excludes_data, list):
-            raise TypeError("Правила и исключения процессов должны быть списками.")
+            raise TypeError("Process rules and exclusions must be lists.")
         rules: list[tuple[str, int]] = []
         seen: set[str] = set()
         for item in rules_data:
             if not isinstance(item, dict):
-                raise TypeError("Каждое правило процесса должно быть объектом.")
+                raise TypeError("Each process rule must be an object.")
             name = _process_name(item.get("exe"))
             key = name.casefold()
             if key in seen:
-                raise ValueError(f"Повторяется правило для {name}.")
+                raise ValueError(f"Duplicate rule for {name}.")
             seen.add(key)
             rules.append((name, _mode(item.get("mode"), name)))
         exclusions = tuple(dict.fromkeys(_process_name(name) for name in excludes_data))
@@ -105,7 +105,7 @@ class ProfileStore:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
-            raise ValueError(f"Не удалось прочитать файл профилей: {exc}") from exc
+            raise ValueError(f"Could not read the profiles file: {exc}") from exc
         return ProfileConfig.from_json(data)
 
     def save(self, config: ProfileConfig) -> None:
@@ -221,17 +221,17 @@ def desired_profile_modes(
 def _boolean(data: dict[str, Any], key: str, default: bool) -> bool:
     value = data.get(key, default)
     if not isinstance(value, bool):
-        raise TypeError(f"Параметр {key} должен быть логическим.")
+        raise TypeError(f"Setting {key} must be a boolean.")
     return value
 
 
 def _mode(value: Any, label: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value not in range(7):
-        raise ValueError(f"Режим для {label} должен быть целым числом от 0 до 6.")
+        raise ValueError(f"The mode for {label} must be an integer from 0 to 6.")
     return value
 
 
 def _process_name(value: Any) -> str:
     if not isinstance(value, str) or _PROCESS_NAME.fullmatch(value.strip()) is None:
-        raise ValueError(f"Некорректное имя процесса: {value!r}; ожидается имя .exe.")
+        raise ValueError(f"Invalid process name: {value!r}; expected an .exe name.")
     return value.strip()

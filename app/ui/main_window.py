@@ -11,7 +11,6 @@ from PySide6.QtGui import QGuiApplication, QIcon
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
-    QComboBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -43,6 +42,7 @@ from app.ui.views.automation import AutomationView
 from app.ui.views.overview import OverviewView
 from app.ui.views.shortcuts import ShortcutsTrayView
 from app.ui.views.telemetry import TelemetryLogsView
+from app.ui.widgets import SegmentedControl
 from app.ui.worker import Worker
 from app.utils.logger import recent_power_commands
 from app.utils.resources import resource_path
@@ -99,7 +99,7 @@ class MainWindow(QMainWindow):
             self._profile_load_error = str(exc)
 
         self.setWindowTitle(f"CPU Boost Switch v{__version__}")
-        self.resize(860, 620)
+        self.resize(1200, 780)
         self.setMinimumSize(760, 540)
         self._build_ui()
         app = QApplication.instance()
@@ -179,11 +179,11 @@ class MainWindow(QMainWindow):
         layout.addWidget(title)
         layout.addStretch(1)
 
-        self.admin_pill = QLabel("Обычный запуск")
+        self.admin_pill = QLabel("Standard user")
         self.admin_pill.setObjectName("StatusPill")
-        self.scheme_pill = QLabel("Схема: загружается…")
+        self.scheme_pill = QLabel("Loading plan…")
         self.scheme_pill.setObjectName("StatusPill")
-        self.admin_button = QPushButton("Перезапустить от администратора")
+        self.admin_button = QPushButton("Restart as Admin")
         self.admin_button.clicked.connect(self._restart_as_admin)
         layout.addWidget(self.scheme_pill)
         layout.addWidget(self.admin_pill)
@@ -206,7 +206,7 @@ class MainWindow(QMainWindow):
         self.nav_group.setExclusive(True)
         self.nav_buttons: list[QPushButton] = []
         for index, name in enumerate(_NAV_ITEMS):
-            button = QPushButton(name)
+            button = QPushButton(name.replace("&", "&&"))
             button.setObjectName("NavItem")
             button.setCheckable(True)
             button.setFlat(True)
@@ -224,10 +224,10 @@ class MainWindow(QMainWindow):
         status_layout = QVBoxLayout(status_card)
         status_layout.setContentsMargins(12, 10, 12, 10)
         status_layout.setSpacing(4)
-        self.sidebar_status_title = QLabel("Автопрофили выключены")
+        self.sidebar_status_title = QLabel("Automation off")
         self.sidebar_status_title.setObjectName("SidebarStatusTitle")
         self.sidebar_status_title.setWordWrap(True)
-        self.sidebar_status_detail = QLabel("Готово")
+        self.sidebar_status_detail = QLabel("Ready")
         self.sidebar_status_detail.setObjectName("SidebarStatusDetail")
         self.sidebar_status_detail.setWordWrap(True)
         status_layout.addWidget(self.sidebar_status_title)
@@ -243,7 +243,7 @@ class MainWindow(QMainWindow):
         # Surfaced inline on the Overview view only when PERFBOOSTMODE is
         # hidden by Windows; kept as a MainWindow attribute (not parented
         # into a visible layout slot by default) and shown/hidden on demand.
-        button = QPushButton("Разблокировать PERFBOOSTMODE…", self.overview_view)
+        button = QPushButton("Unhide PERFBOOSTMODE…", self.overview_view)
         button.clicked.connect(self._unhide_perfboostmode)
         button.hide()
         self.overview_view.layout().addWidget(button)
@@ -361,11 +361,11 @@ class MainWindow(QMainWindow):
         )
         if self._profile_load_error:
             self._show_status_text(
-                f"Ошибка загрузки профилей: {self._profile_load_error}"
+                f"Profile load error: {self._profile_load_error}"
             )
 
     @staticmethod
-    def _select_combo_value(combo: QComboBox, value: int) -> None:
+    def _select_combo_value(combo: SegmentedControl, value: int) -> None:
         index = combo.findData(value)
         combo.setCurrentIndex(max(index, 0))
 
@@ -374,7 +374,7 @@ class MainWindow(QMainWindow):
 
     def set_admin_status(self) -> None:
         elevated = admin.is_admin()
-        self.admin_pill.setText("Администратор" if elevated else "Обычный запуск")
+        self.admin_pill.setText("Admin Active" if elevated else "Standard user")
         self.admin_pill.setProperty("state", "active" if elevated else None)
         self.admin_pill.style().unpolish(self.admin_pill)
         self.admin_pill.style().polish(self.admin_pill)
@@ -409,10 +409,10 @@ class MainWindow(QMainWindow):
         elif target == "dc":
             ac_value = None
         if (target == "ac" and ac_value is None) or (target == "dc" and dc_value is None):
-            self._show_warning("Сначала выберите режим для выбранного источника питания.")
+            self._show_warning("Select a mode for the selected power source first.")
             return
         if target == "sync" and (ac_value is None or dc_value is None):
-            self._show_warning("Для синхронного применения выберите режимы AC и DC.")
+            self._show_warning("Select AC and DC modes to apply both.")
             return
         self._apply_values(ac_value, dc_value)
 
@@ -426,7 +426,7 @@ class MainWindow(QMainWindow):
     def _apply_values(self, ac_value: int | None, dc_value: int | None) -> None:
         if self._busy or self._shutting_down:
             return
-        self._show_status_text("Применение настроек…")
+        self._show_status_text("Applying settings…")
         self._set_state("applying")
         self._run_job(
             lambda: self.controller.apply(ac_value=ac_value, dc_value=dc_value),
@@ -460,17 +460,17 @@ class MainWindow(QMainWindow):
 
     def _show_status(self, status: PowerStatus) -> None:
         self.current_status = status
-        self.scheme_pill.setText(f"Схема: {status.scheme_name}")
+        self.scheme_pill.setText(f"{status.scheme_name} plan")
         self.overview_view.scheme_label.setText(
-            f"Схема питания: {status.scheme_name}\n{status.scheme_guid}"
+            f"Power plan: {status.scheme_name}\n{status.scheme_guid}"
         )
         self.overview_view.current_values_label.setText(
-            f"Текущие значения: AC {self._format_value(status.ac_value)}"
+            f"Current values: AC {self._format_value(status.ac_value)}"
             f"   ·   DC {self._format_value(status.dc_value)}"
         )
         self._select_if_supported(self.overview_view.ac_combo, status.ac_value)
         self._select_if_supported(self.overview_view.dc_combo, status.dc_value)
-        self._show_status_text(self._hotkey_error or "Статус обновлён")
+        self._show_status_text(self._hotkey_error or "Status refreshed")
         self._set_state("ready")
         self._emit_status()
 
@@ -488,7 +488,7 @@ class MainWindow(QMainWindow):
                 if result.actual_dc is not None
                 else "DC —"
             )
-        self._show_status_text("Применено: " + " · ".join(parts))
+        self._show_status_text("Applied: " + " · ".join(parts))
         self._set_state("ready")
         if (
             self._notification_pending
@@ -501,7 +501,7 @@ class MainWindow(QMainWindow):
     def _handle_error(self, error: Exception) -> None:
         self._notification_pending = None
         logger.error("Operation failed: %s", error)
-        self._show_status_text(f"Ошибка: {error}")
+        self._show_status_text(f"Error: {error}")
         self._set_state("error")
         self.unhide_button.setVisible(
             isinstance(error, Exception)
@@ -513,19 +513,19 @@ class MainWindow(QMainWindow):
             if result.requested_ac is not None:
                 actual = self._format_value(result.actual_ac)
                 parts.append(
-                    f"AC {'записано' if result.ac_written else 'не записано'} "
-                    f"(сейчас {actual})"
+                    f"AC {'written' if result.ac_written else 'not written'} "
+                    f"(now {actual})"
                 )
             if result.requested_dc is not None:
                 actual = self._format_value(result.actual_dc)
                 parts.append(
-                    f"DC {'записано' if result.dc_written else 'не записано'} "
-                    f"(сейчас {actual})"
+                    f"DC {'written' if result.dc_written else 'not written'} "
+                    f"(now {actual})"
                 )
             self.overview_view.current_values_label.setText(
-                "Частичный результат: " + "; ".join(parts)
+                "Partial result: " + "; ".join(parts)
             )
-        QMessageBox.critical(self, "Ошибка CPU Boost Switch", str(error))
+        QMessageBox.critical(self, "CPU Boost Switch error", str(error))
 
     def tray_status_text(self) -> str:
         if self.current_status is None:
@@ -535,20 +535,20 @@ class MainWindow(QMainWindow):
                 f"AC {self._format_tooltip_value(self.current_status.ac_value)} / "
                 f"DC {self._format_tooltip_value(self.current_status.dc_value)}"
             )
-        rights = "админ" if admin.is_admin() else "обычный запуск"
-        source = "источник: ошибка" if self._power_source_error else (
-            "сеть"
+        rights = "admin" if admin.is_admin() else "standard user"
+        source = "source: error" if self._power_source_error else (
+            "AC"
             if self._last_power_source is True
-            else "батарея"
+            else "battery"
             if self._last_power_source is False
-            else "источник неизвестен"
+            else "source unknown"
         )
         telemetry = ""
         if self.settings.value("telemetry/enabled", False, type=bool):
             if self._telemetry_error:
-                telemetry = " | CPU: ошибка"
+                telemetry = " | CPU: error"
             elif self.telemetry_sample is None:
-                telemetry = " | CPU: ожидание"
+                telemetry = " | CPU: waiting"
             else:
                 frequency = (
                     f"{self.telemetry_sample.frequency_mhz:.0f} MHz"
@@ -588,7 +588,7 @@ class MainWindow(QMainWindow):
             else first
         )
         self._apply_with_notification(
-            mode, "Горячая клавиша", MODE_LABELS.get(mode, str(mode))
+            mode, "Hotkey", MODE_LABELS.get(mode, str(mode))
         )
 
     def cycle_mode(self) -> None:
@@ -596,11 +596,11 @@ class MainWindow(QMainWindow):
         current = status.ac_value if status is not None else 0
         next_mode = (current + 1) % 7
         self._apply_with_notification(
-            next_mode, "Режим PERFBOOSTMODE", MODE_LABELS[next_mode]
+            next_mode, "PERFBOOSTMODE mode", MODE_LABELS[next_mode]
         )
 
     def turn_boost_off(self) -> None:
-        self._apply_with_notification(0, "Boost выключен", "PERFBOOSTMODE 0")
+        self._apply_with_notification(0, "Boost disabled", "PERFBOOSTMODE 0")
 
     def toggle_tray_mode(self) -> None:
         if not self.settings.value("tray/quickToggle", True, type=bool):
@@ -617,7 +617,7 @@ class MainWindow(QMainWindow):
             else first
         )
         self._apply_with_notification(
-            mode, "Быстрое переключение", MODE_LABELS.get(mode, str(mode))
+            mode, "Quick toggle", MODE_LABELS.get(mode, str(mode))
         )
 
     def _apply_with_notification(self, mode: int, title: str, message: str) -> None:
@@ -683,7 +683,7 @@ class MainWindow(QMainWindow):
 
     def _restart_as_admin(self) -> None:
         if self._busy:
-            self._show_warning("Дождитесь завершения текущей операции.")
+            self._show_warning("Wait for the current operation to finish.")
             return
         try:
             self.restart_callback()
@@ -729,21 +729,21 @@ class MainWindow(QMainWindow):
             checkbox.setChecked(False)
             checkbox.blockSignals(False)
             self._show_warning(
-                "Автозапуск свёрнутым недоступен: системный трей не обнаружен."
+                "Start minimized is unavailable: no system tray detected."
             )
             return
         try:
             windows_integration.set_autostart(enabled)
             self._show_status_text(
-                "Автозапуск включён: приложение будет свёрнуто в трей."
+                "Autostart enabled: the app will start minimized to tray."
                 if enabled
-                else "Автозапуск отключён."
+                else "Autostart disabled."
             )
         except OSError as exc:
             checkbox.blockSignals(True)
             checkbox.setChecked(not enabled)
             checkbox.blockSignals(False)
-            self._show_warning(f"Не удалось изменить автозапуск: {exc}")
+            self._show_warning(f"Could not change autostart: {exc}")
 
     def _add_process_rule(self) -> None:
         view = self.automation_view
@@ -761,6 +761,7 @@ class MainWindow(QMainWindow):
         row = view.process_list.currentRow()
         if row >= 0:
             view.process_list.takeItem(row)
+            view._update_empty_state()
 
     def _save_shortcuts_settings(self) -> None:
         view = self.shortcuts_view
@@ -779,7 +780,7 @@ class MainWindow(QMainWindow):
                     return
         if len(active) != len(set(active)):
             view.hotkey_conflict_label.setText(
-                "Включённые горячие клавиши не должны повторяться."
+                "Enabled hotkeys must be unique."
             )
             return
         view.hotkey_conflict_label.setText("")
@@ -809,7 +810,7 @@ class MainWindow(QMainWindow):
             view.hotkey_conflict_label.setText(error)
             self._show_status_text(error)
         else:
-            self._show_status_text("Настройки трея и горячих клавиш сохранены.")
+            self._show_status_text("Tray and hotkey settings saved.")
 
     def _save_automation_settings(self) -> None:
         view = self.automation_view
@@ -839,7 +840,7 @@ class MainWindow(QMainWindow):
             )
             self.profile_store.save(profile)
         except (OSError, TypeError, ValueError) as exc:
-            self._show_warning(f"Не удалось сохранить профили: {exc}")
+            self._show_warning(f"Could not save profiles: {exc}")
             return
         self.profile_config = profile
         # "Respect manual overrides" is currently a soft, UI-only preference:
@@ -851,9 +852,9 @@ class MainWindow(QMainWindow):
         )
         self._configure_profile_monitor()
         self.sidebar_status_title.setText(
-            "Автопрофили включены" if profile.enabled else "Автопрофили выключены"
+            "Automation on" if profile.enabled else "Automation off"
         )
-        self._show_status_text("Настройки автоматизации сохранены.")
+        self._show_status_text("Automation settings saved.")
         self._poll_profile()
 
     def _on_telemetry_settings_changed(self, *_args) -> None:
@@ -871,20 +872,20 @@ class MainWindow(QMainWindow):
 
     def _unhide_perfboostmode(self) -> None:
         if self._busy:
-            self._show_warning("Дождитесь завершения текущей операции.")
+            self._show_warning("Wait for the current operation to finish.")
             return
         if not admin.is_admin():
             self._show_warning(
-                "Изменение видимости требует прав администратора. "
-                "Используйте кнопку UAC, затем подтвердите действие повторно."
+                "Changing visibility requires administrator rights. "
+                "Use the Restart as Admin button, then confirm the action again."
             )
             return
         answer = QMessageBox.warning(
             self,
-            "Разблокировать PERFBOOSTMODE?",
-            "Windows скроет этот параметр по умолчанию. Продолжение явно "
-            "изменит его видимость в powercfg; автоматически ничего не меняется.\n\n"
-            "Обратная команда: powercfg /attributes "
+            "Unhide PERFBOOSTMODE?",
+            "Windows hides this setting by default. Continuing will explicitly "
+            "change its visibility in powercfg; nothing changes automatically.\n\n"
+            "Revert command: powercfg /attributes "
             "54533251-82be-4824-96c1-47b60b740d00 "
             "be337238-0d82-4146-a960-4f3749d470c7 +ATTRIB_HIDE",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
@@ -900,17 +901,17 @@ class MainWindow(QMainWindow):
     def _unhide_succeeded(self) -> None:
         self.unhide_button.hide()
         self._show_status_text(
-            "Видимость изменена. Обновление параметра PERFBOOSTMODE…"
+            "Visibility changed. Refreshing PERFBOOSTMODE…"
         )
         self.refresh_status()
 
     def _show_diagnostics(self) -> None:
         commands = recent_power_commands(self.log_path)
         report = (
-            "CPU Boost Switch — отчёт диагностики\n"
-            f"Создано: {datetime.now().astimezone().isoformat(timespec='seconds')}\n"
-            f"Журнал: {self.log_path}\n\n"
-            + ("\n".join(commands) if commands else "Команды powercfg ещё не выполнялись.")
+            "CPU Boost Switch — diagnostic report\n"
+            f"Created: {datetime.now().astimezone().isoformat(timespec='seconds')}\n"
+            f"Log: {self.log_path}\n\n"
+            + ("\n".join(commands) if commands else "No powercfg commands run yet.")
         )
         self.telemetry_view.log_view.setPlainText(report)
         self._last_report = report
@@ -918,14 +919,14 @@ class MainWindow(QMainWindow):
     def _copy_report(self) -> None:
         self._show_diagnostics()
         QGuiApplication.clipboard().setText(getattr(self, "_last_report", ""))
-        self._show_status_text("Отчёт диагностики скопирован.")
+        self._show_status_text("Diagnostic report copied.")
 
     def _export_power_scheme(self) -> None:
         file_path, _ = QFileDialog.getSaveFileName(
             self,
-            "Экспортировать активную схему питания",
+            "Export active power plan",
             "power-scheme-backup.pow",
-            "Схема электропитания (*.pow)",
+            "Power plan (*.pow)",
         )
         if not file_path:
             return
@@ -936,23 +937,23 @@ class MainWindow(QMainWindow):
 
     def _power_scheme_exported(self, file_path: Path) -> None:
         QMessageBox.information(
-            self, "Резервная копия создана", f"Схема сохранена:\n{file_path}"
+            self, "Backup created", f"Power plan saved:\n{file_path}"
         )
 
     def _import_power_scheme(self) -> None:
         file_path, _ = QFileDialog.getOpenFileName(
             self,
-            "Выбрать резервную копию схемы",
+            "Select power plan backup",
             "",
-            "Схема электропитания (*.pow)",
+            "Power plan (*.pow)",
         )
         if not file_path:
             return
         answer = QMessageBox.warning(
             self,
-            "Восстановить схему питания?",
-            "Схема будет импортирована как отдельная схема и активирована. "
-            "Продолжить?",
+            "Restore power plan?",
+            "The plan will be imported as a separate plan and activated. "
+            "Continue?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
@@ -966,8 +967,8 @@ class MainWindow(QMainWindow):
     def _power_scheme_imported(self, scheme_guid: str) -> None:
         QMessageBox.information(
             self,
-            "Схема восстановлена",
-            f"Импортированная схема активирована:\n{scheme_guid}",
+            "Plan restored",
+            f"Imported plan activated:\n{scheme_guid}",
         )
         self.refresh_status()
 
@@ -1088,7 +1089,7 @@ class MainWindow(QMainWindow):
 
     def _profile_cycle_failed(self, error: Exception) -> None:
         logger.error("Automatic profile update failed: %s", error)
-        self._show_status_text(f"Ошибка автоматического профиля: {error}")
+        self._show_status_text(f"Automation profile error: {error}")
         self._set_state("error")
 
     def _poll_power_source(self) -> None:
@@ -1109,11 +1110,11 @@ class MainWindow(QMainWindow):
         self._power_source_error = False
         self._last_power_source = source_is_ac
         if source_is_ac is None:
-            self.overview_view.power_source_label.setText("Источник: неизвестен")
+            self.overview_view.power_source_label.setText("Unknown")
             self._emit_status()
             return
         self.overview_view.power_source_label.setText(
-            "Источник: сеть (AC)" if source_is_ac else "Источник: батарея (DC)"
+            "AC (Power Adapter)" if source_is_ac else "DC (Battery)"
         )
         self._emit_status()
         if had_error or (previous is not None and previous != source_is_ac):
@@ -1127,17 +1128,17 @@ class MainWindow(QMainWindow):
         logger.warning("Unable to read Windows power source: %s", error)
         self._power_source_error = True
         self.overview_view.power_source_label.setText(
-            "Источник: ошибка чтения; последнее значение может устареть"
+            "Read error; the last value may be stale"
         )
         self._emit_status()
 
     @staticmethod
-    def _selected_value(combo: QComboBox) -> int | None:
+    def _selected_value(combo: SegmentedControl) -> int | None:
         value = combo.currentData()
         return value if isinstance(value, int) else None
 
     @staticmethod
-    def _select_if_supported(combo: QComboBox, value: int) -> None:
+    def _select_if_supported(combo: SegmentedControl, value: int) -> None:
         if value in MODE_LABELS:
             combo.setCurrentIndex(combo.findData(value))
         else:
@@ -1146,25 +1147,25 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _format_value(value: int | None) -> str:
         if value is None:
-            return "неизвестно"
+            return "unknown"
         if value in MODE_LABELS:
             return MODE_LABELS[value]
-        return f"неизвестно ({value}, 0x{value:08X})"
+        return f"unknown ({value}, 0x{value:08X})"
 
     @staticmethod
     def _format_tooltip_value(value: int | None) -> str:
         short_labels = {
-            0: "выкл",
-            1: "вкл",
-            2: "агресс",
-            3: "эконом",
-            4: "эконом+агресс",
-            5: "агресс+частота",
-            6: "эконом+агресс+частота",
+            0: "off",
+            1: "on",
+            2: "aggressive",
+            3: "efficient",
+            4: "eff+aggr",
+            5: "aggr+guar",
+            6: "eff+aggr+guar",
         }
         if value is None:
             return "?"
-        return f"{value} {short_labels.get(value, 'неизвестно')}"
+        return f"{value} {short_labels.get(value, 'unknown')}"
 
     def _show_warning(self, message: str) -> None:
         QMessageBox.warning(self, "CPU Boost Switch", message)
@@ -1175,7 +1176,7 @@ class MainWindow(QMainWindow):
                 int(self.winId()), tuple(sorted(self._registered_hotkeys))
             ):
                 self._hotkey_error = (
-                    "Windows не сняла ранее зарегистрированные горячие клавиши."
+                    "Windows did not release previously registered hotkeys."
                 )
                 return self._hotkey_error
             self._registered_hotkeys.clear()
@@ -1214,7 +1215,7 @@ class MainWindow(QMainWindow):
                 registered = False
                 error = str(exc)
             else:
-                error = f"Сочетание {shortcut} занято или не зарегистрировано Windows."
+                error = f"Shortcut {shortcut} is in use or was not registered by Windows."
             if not registered:
                 if self._registered_hotkeys:
                     windows_integration.unregister_hotkeys(

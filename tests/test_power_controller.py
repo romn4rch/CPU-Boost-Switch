@@ -163,8 +163,8 @@ class PowerControllerTests(unittest.TestCase):
         result = caught.exception.result
         self.assertFalse(result.ac_written)
         self.assertTrue(result.dc_written)
-        self.assertIn("AC не записано", str(caught.exception))
-        self.assertIn("DC записано", str(caught.exception))
+        self.assertIn("AC not written", str(caught.exception))
+        self.assertIn("DC written", str(caught.exception))
         self.assertIn("Access denied", str(caught.exception.errors))
 
     @patch("app.core.power_controller.subprocess.run")
@@ -234,7 +234,7 @@ class PowerControllerTests(unittest.TestCase):
         with self.assertRaises(ApplyError) as caught:
             PowerController().apply(ac_value=1)
         self.assertTrue(caught.exception.result.ac_written)
-        self.assertTrue(any("вместо 1" in error for error in caught.exception.errors))
+        self.assertTrue(any("instead of 1" in error for error in caught.exception.errors))
 
     @patch("app.core.power_controller.subprocess.run")
     def test_hidden_setting_is_diagnosed_without_changing_visibility(self, run):
@@ -251,7 +251,7 @@ class PowerControllerTests(unittest.TestCase):
         with self.assertRaises(PowerCfgError) as caught:
             PowerController().get_status()
         self.assertTrue(caught.exception.setting_hidden)
-        self.assertIn("Видимость не менялась", str(caught.exception))
+        self.assertIn("Visibility was not changed", str(caught.exception))
         self.assertEqual(
             [call.args[0][1] for call in run.call_args_list],
             ["/getactivescheme", "/query", "/qh"],
