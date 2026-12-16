@@ -1,0 +1,1 @@
+"""CPU Boost Switch tests."""

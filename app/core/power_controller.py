@@ -1,0 +1,461 @@
+from __future__ import annotations
+
+import logging
+import locale
+import os
+import re
+import subprocess
+import uuid
+from dataclasses import dataclass
+from typing import Sequence
+
+logger = logging.getLogger(__name__)
+
+PROCESSOR_SUBGROUP_GUID = "54533251-82be-4824-96c1-47b60b740d00"
+PERFBOOSTMODE_GUID = "be337238-0d82-4146-a960-4f3749d470c7"
+SUPPORTED_MODES = frozenset(range(7))
+_GUID_PATTERN = re.compile(
+    r"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"
+)
+_HEX_VALUE_AT_END = re.compile(r"(?i):\s*(?:0x)?([0-9a-f]{1,8})\s*$")
+
+
+@dataclass(frozen=True)
+class PowerStatus:
+    scheme_guid: str
+    scheme_name: str
+    ac_value: int
+    dc_value: int
+
+
+@dataclass(frozen=True)
+class ApplyResult:
+    scheme_guid: str
+    requested_ac: int | None
+    requested_dc: int | None
+    actual_ac: int | None
+    actual_dc: int | None
+    ac_written: bool
+    dc_written: bool
+    scheme_activated: bool
+
+
+class PowerCfgError(RuntimeError):
+    def __init__(
+        self,
+        message: str,
+        *,
+        command: Sequence[str],
+        returncode: int | None,
+        stdout: str,
+        stderr: str,
+    ) -> None:
+        detail = stderr.strip() or stdout.strip()
+        super().__init__(f"{message} {detail}" if detail else message)
+        self.command = tuple(command)
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+class ApplyError(RuntimeError):
+    def __init__(self, result: ApplyResult, errors: Sequence[str]) -> None:
+        self.result = result
+        self.errors = tuple(errors)
+        pieces = []
+        if result.ac_written:
+            pieces.append("AC записано")
+        elif result.requested_ac is not None:
+            pieces.append("AC не записано")
+        if result.dc_written:
+            pieces.append("DC записано")
+        elif result.requested_dc is not None:
+            pieces.append("DC не записано")
+        summary = "; ".join(pieces) or "изменения не применены"
+        super().__init__(f"{summary}. " + " ".join(self.errors))
+
+
+class PowerController:
+    """Reads and updates PERFBOOSTMODE using validated powercfg arguments."""
+
+    def __init__(self, timeout: float = 10.0) -> None:
+        if timeout <= 0:
+            raise ValueError("timeout must be positive")
+        self.timeout = timeout
+
+    def get_status(self) -> PowerStatus:
+        scheme_guid, scheme_name, _ = self._active_scheme()
+        ac_value, dc_value, _, _ = self._read_values(scheme_guid)
+        return PowerStatus(scheme_guid, scheme_name, ac_value, dc_value)
+
+    def apply(
+        self, *, ac_value: int | None = None, dc_value: int | None = None
+    ) -> ApplyResult:
+        if ac_value is None and dc_value is None:
+            raise ValueError("Укажите хотя бы одно значение AC или DC.")
+        if ac_value is not None:
+            self._validate_mode(ac_value)
+        if dc_value is not None:
+            self._validate_mode(dc_value)
+
+        scheme_guid, _, _ = self._active_scheme()
+        ac_written = False
+        dc_written = False
+        activated = False
+        errors: list[str] = []
+
+        if ac_value is not None:
+            try:
+                self._write_value(scheme_guid, "ac", ac_value)
+                ac_written = True
+            except PowerCfgError as exc:
+                errors.append(f"AC: {exc}")
+
+        if dc_value is not None:
+            try:
+                self._write_value(scheme_guid, "dc", dc_value)
+                dc_written = True
+            except PowerCfgError as exc:
+                errors.append(f"DC: {exc}")
+
+        if ac_written or dc_written:
+            command = ["powercfg", "/setactive", scheme_guid]
+            try:
+                self._run(command)
+                activated = True
+            except PowerCfgError as exc:
+                errors.append(f"Активация схемы: {exc}")
+
+        actual_ac: int | None = None
+        actual_dc: int | None = None
+        verification_output = ""
+        verification_stderr = ""
+        try:
+            (
+                actual_ac,
+                actual_dc,
+                verification_output,
+                verification_stderr,
+            ) = self._read_values(scheme_guid)
+        except PowerCfgError as exc:
+            errors.append(f"Проверка результата: {exc}")
+
+        if actual_ac is not None and ac_value is not None and actual_ac != ac_value:
+            errors.append(
+                self._verification_error(
+                    scheme_guid,
+                    "AC",
+                    ac_value,
+                    actual_ac,
+                    verification_output,
+                    verification_stderr,
+                )
+            )
+        if actual_dc is not None and dc_value is not None and actual_dc != dc_value:
+            errors.append(
+                self._verification_error(
+                    scheme_guid,
+                    "DC",
+                    dc_value,
+                    actual_dc,
+                    verification_output,
+                    verification_stderr,
+                )
+            )
+
+        result = ApplyResult(
+            scheme_guid=scheme_guid,
+            requested_ac=ac_value,
+            requested_dc=dc_value,
+            actual_ac=actual_ac,
+            actual_dc=actual_dc,
+            ac_written=ac_written,
+            dc_written=dc_written,
+            scheme_activated=activated,
+        )
+        if errors:
+            raise ApplyError(result, errors)
+        return result
+
+    def _active_scheme(self) -> tuple[str, str, str]:
+        command = ["powercfg", "/getactivescheme"]
+        result = self._run(command)
+        guids = _GUID_PATTERN.findall(result.stdout)
+        unique_guids = list(dict.fromkeys(guid.lower() for guid in guids))
+        if len(unique_guids) != 1:
+            raise self._parse_error(
+                "Не удалось однозначно определить GUID активной схемы питания.",
+                command,
+                result.returncode,
+                result.stdout,
+                result.stderr,
+            )
+        scheme_guid = self._validate_guid(unique_guids[0], "активной схемы")
+        name_match = re.search(r"\(([^()]*)\)\s*$", result.stdout.strip())
+        scheme_name = name_match.group(1).strip() if name_match else "Активная схема"
+        return scheme_guid, scheme_name, result.stdout
+
+    def _read_values(self, scheme_guid: str) -> tuple[int, int, str, str]:
+        scheme_guid = self._validate_guid(scheme_guid, "схемы")
+        self._validate_guid(PROCESSOR_SUBGROUP_GUID, "подгруппы процессора")
+        self._validate_guid(PERFBOOSTMODE_GUID, "параметра PERFBOOSTMODE")
+        command = [
+            "powercfg",
+            "/query",
+            scheme_guid,
+            PROCESSOR_SUBGROUP_GUID,
+        ]
+        result = self._run(command)
+        try:
+            setting_output = _extract_guid_block(result.stdout, PERFBOOSTMODE_GUID)
+            ac_value, dc_value = parse_ac_dc_values(setting_output)
+        except ValueError as exc:
+            raise self._parse_error(
+                str(exc),
+                command,
+                result.returncode,
+                result.stdout,
+                result.stderr,
+            ) from exc
+        return ac_value, dc_value, result.stdout, result.stderr
+
+    def _write_value(self, scheme_guid: str, power_source: str, value: int) -> None:
+        scheme_guid = self._validate_guid(scheme_guid, "схемы")
+        self._validate_guid(PROCESSOR_SUBGROUP_GUID, "подгруппы процессора")
+        self._validate_guid(PERFBOOSTMODE_GUID, "параметра PERFBOOSTMODE")
+        self._validate_mode(value)
+        if power_source not in {"ac", "dc"}:
+            raise ValueError("power_source must be 'ac' or 'dc'")
+        option = "/setacvalueindex" if power_source == "ac" else "/setdcvalueindex"
+        command = [
+            "powercfg",
+            option,
+            scheme_guid,
+            PROCESSOR_SUBGROUP_GUID,
+            PERFBOOSTMODE_GUID,
+            str(value),
+        ]
+        self._run(command)
+
+    def _run(self, command: list[str]) -> subprocess.CompletedProcess[str]:
+        try:
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                timeout=self.timeout,
+                shell=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            stdout = decode_powercfg_output(exc.stdout)
+            stderr = decode_powercfg_output(exc.stderr)
+            self._log_command(command, None, stdout, stderr, "timeout")
+            raise PowerCfgError(
+                f"Команда powercfg превысила лимит {self.timeout:g} с.",
+                command=command,
+                returncode=None,
+                stdout=stdout,
+                stderr=stderr,
+            ) from exc
+        except OSError as exc:
+            self._log_command(command, None, "", str(exc), "launch failure")
+            raise PowerCfgError(
+                f"Не удалось запустить powercfg: {exc}",
+                command=command,
+                returncode=None,
+                stdout="",
+                stderr=str(exc),
+            ) from exc
+
+        stdout = decode_powercfg_output(result.stdout)
+        stderr = decode_powercfg_output(result.stderr)
+        if result.returncode != 0:
+            self._log_command(command, result.returncode, stdout, stderr, "failure")
+            raise PowerCfgError(
+                f"powercfg завершился с кодом {result.returncode}.",
+                command=command,
+                returncode=result.returncode,
+                stdout=stdout,
+                stderr=stderr,
+            )
+        return subprocess.CompletedProcess(result.args, result.returncode, stdout, stderr)
+
+    @staticmethod
+    def _validate_guid(value: str, label: str) -> str:
+        if not isinstance(value, str) or _GUID_PATTERN.fullmatch(value) is None:
+            raise ValueError(f"Некорректный GUID {label}: {value!r}")
+        try:
+            return str(uuid.UUID(value))
+        except ValueError as exc:
+            raise ValueError(f"Некорректный GUID {label}: {value!r}") from exc
+
+    @staticmethod
+    def _validate_mode(value: int) -> None:
+        if isinstance(value, bool) or not isinstance(value, int) or value not in SUPPORTED_MODES:
+            raise ValueError("PERFBOOSTMODE должен быть целым числом от 0 до 6.")
+
+    @staticmethod
+    def _parse_error(
+        message: str,
+        command: Sequence[str],
+        returncode: int | None,
+        stdout: str,
+        stderr: str,
+    ) -> PowerCfgError:
+        PowerController._log_command(
+            command, returncode, stdout, stderr, "parse/verification failure"
+        )
+        return PowerCfgError(
+            message,
+            command=command,
+            returncode=returncode,
+            stdout=stdout,
+            stderr=stderr,
+        )
+
+    @staticmethod
+    def _verification_error(
+        scheme_guid: str,
+        source: str,
+        requested: int,
+        actual: int,
+        stdout: str,
+        stderr: str,
+    ) -> str:
+        command = [
+            "powercfg",
+            "/query",
+            scheme_guid,
+            PROCESSOR_SUBGROUP_GUID,
+        ]
+        message = (
+            f"powercfg сообщил об успехе, но повторное чтение вернуло "
+            f"{source}={actual} вместо {requested}."
+        )
+        logger.error(
+            "powercfg verification mismatch: command=%r (Windows: %s); "
+            "returncode=0; stdout=%r; stderr=%r",
+            command,
+            subprocess.list2cmdline(command),
+            stdout,
+            stderr,
+        )
+        return message
+
+    @staticmethod
+    def _log_command(
+        command: Sequence[str],
+        returncode: int | None,
+        stdout: str,
+        stderr: str,
+        reason: str,
+    ) -> None:
+        logger.error(
+            "powercfg %s: argv=%r; command=%s; returncode=%r; stdout=%r; stderr=%r",
+            reason,
+            list(command),
+            subprocess.list2cmdline(list(command)),
+            returncode,
+            stdout,
+            stderr,
+        )
+
+
+def decode_powercfg_output(output: bytes | str | None) -> str:
+    if output is None:
+        return ""
+    if isinstance(output, str):
+        return output
+    encodings = ["utf-8-sig"]
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            for codepage in (
+                ctypes.windll.kernel32.GetConsoleOutputCP(),
+                ctypes.windll.kernel32.GetOEMCP(),
+                ctypes.windll.kernel32.GetACP(),
+            ):
+                if codepage:
+                    encodings.append(f"cp{codepage}")
+        except (AttributeError, OSError):
+            pass
+    try:
+        encodings.append(locale.getpreferredencoding(False))
+    except (LookupError, ValueError):
+        pass
+    encodings.extend(("cp866", "cp1251"))
+    decoded_candidates: list[str] = []
+    for encoding in dict.fromkeys(encodings):
+        try:
+            decoded_candidates.append(output.decode(encoding))
+        except (LookupError, UnicodeDecodeError):
+            continue
+    if decoded_candidates:
+        return max(decoded_candidates, key=_decode_quality)
+    return output.decode("utf-8", errors="replace")
+
+
+def _decode_quality(text: str) -> tuple[int, int]:
+    cyrillic = sum(
+        1
+        for char in text
+        if "\u0400" <= char <= "\u04ff"
+    )
+    non_cyrillic_extended = sum(
+        1
+        for char in text
+        if ord(char) > 0x7F and not ("\u0400" <= char <= "\u04ff")
+    )
+    return cyrillic - 2 * non_cyrillic_extended, cyrillic
+
+
+def _extract_guid_block(output: str, expected_guid: str) -> str:
+    expected = PowerController._validate_guid(expected_guid, "параметра")
+    lines = output.splitlines()
+    start = next(
+        (
+            index
+            for index, line in enumerate(lines)
+            if any(guid.lower() == expected for guid in _GUID_PATTERN.findall(line))
+        ),
+        None,
+    )
+    if start is None:
+        raise ValueError(
+            f"В выводе powercfg отсутствует GUID параметра PERFBOOSTMODE ({expected})."
+        )
+    end = len(lines)
+    for index in range(start + 1, len(lines)):
+        if _GUID_PATTERN.search(lines[index]):
+            end = index
+            break
+    return "\n".join(lines[start:end])
+
+
+def parse_ac_dc_values(output: str) -> tuple[int, int]:
+    """Parse current AC/DC indices, falling back to their stable trailing order."""
+    candidates: list[tuple[str, int]] = []
+    for line in output.splitlines():
+        match = _HEX_VALUE_AT_END.search(line)
+        if not match or _GUID_PATTERN.search(line):
+            continue
+        value = int(match.group(1), 16)
+        lowered = line.casefold()
+        if re.search(r"\bpossible\b", lowered):
+            continue
+        if re.search(r"\bAC\b", line, re.IGNORECASE) or "alternating current" in lowered:
+            candidates.append(("ac", value))
+        elif re.search(r"\bDC\b", line, re.IGNORECASE) or "direct current" in lowered:
+            candidates.append(("dc", value))
+        else:
+            candidates.append(("", value))
+
+    ac_values = [value for source, value in candidates if source == "ac"]
+    dc_values = [value for source, value in candidates if source == "dc"]
+    if ac_values and dc_values:
+        return ac_values[-1], dc_values[-1]
+    if len(candidates) < 2:
+        raise ValueError(
+            "Не удалось разобрать текущие AC/DC индексы PERFBOOSTMODE из powercfg."
+        )
+    return candidates[-2][1], candidates[-1][1]
