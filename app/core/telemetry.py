@@ -6,6 +6,8 @@ import threading
 from ctypes import wintypes
 from dataclasses import dataclass
 
+from app.core.temperature import read_package_temperature_c
+
 _PROCESSOR_INFORMATION = 11
 _sample_lock = threading.Lock()
 _previous_times: tuple[int, int, int] | None = None
@@ -15,6 +17,7 @@ _previous_times: tuple[int, int, int] | None = None
 class TelemetrySample:
     frequency_mhz: float | None
     usage_percent: float | None
+    package_temp_c: float | None
 
 
 class _ProcessorPowerInfo(ctypes.Structure):
@@ -36,7 +39,22 @@ def read_telemetry() -> TelemetrySample:
     return TelemetrySample(
         frequency_mhz=(sum(frequencies) / len(frequencies) if frequencies else None),
         usage_percent=usage,
+        package_temp_c=_read_package_temperature(),
     )
+
+
+def _read_package_temperature() -> float | None:
+    """Read the CPU package temperature, never raising on failure.
+
+    Temperature sensors are best-effort: unlike frequency/usage (which are
+    expected to always work on Windows), the sensor backend may be
+    unavailable (missing optional library, VM, permissions). Any failure
+    here must not break the rest of telemetry reporting.
+    """
+    try:
+        return read_package_temperature_c()
+    except Exception:  # noqa: BLE001 - defensive: provider should not raise
+        return None
 
 
 def _read_frequencies() -> list[int]:

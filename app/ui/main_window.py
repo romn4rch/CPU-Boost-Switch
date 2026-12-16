@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QFont, QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -154,6 +154,13 @@ class MainWindow(QMainWindow):
         self.telemetry_label = QLabel("Телеметрия выключена")
         self.telemetry_label.setWordWrap(True)
         layout.addWidget(self.telemetry_label)
+        self.package_temp_label = QLabel("Температура процессора: -- °C")
+        self.package_temp_label.setObjectName("card")
+        temp_font = QFont("Consolas")
+        temp_font.setStyleHint(QFont.StyleHint.Monospace)
+        self.package_temp_label.setFont(temp_font)
+        self.package_temp_label.hide()
+        layout.addWidget(self.package_temp_label)
 
         layout.addWidget(QLabel("Желаемые значения PERFBOOSTMODE"))
         self.ac_combo = self._make_mode_combo()
@@ -849,6 +856,8 @@ class MainWindow(QMainWindow):
             self.telemetry_label.setText(
                 "Телеметрия включена. Частота — оценка, не гарантия фактических тактов."
             )
+            self.package_temp_label.setText("Температура процессора: -- °C")
+            self.package_temp_label.show()
             self._telemetry_timer.start()
             self._poll_telemetry()
         else:
@@ -856,6 +865,7 @@ class MainWindow(QMainWindow):
             self.telemetry_sample = None
             self._telemetry_error = ""
             self.telemetry_label.setText("Телеметрия выключена")
+            self.package_temp_label.hide()
         self._emit_status()
 
     def _poll_telemetry(self) -> None:
@@ -893,7 +903,14 @@ class MainWindow(QMainWindow):
             f"Оценка частоты CPU: {frequency} · загрузка: {usage}. "
             "Частота не гарантирует фактические такты."
         )
+        self.package_temp_label.setText(self._format_package_temp(sample.package_temp_c))
         self._emit_status()
+
+    @staticmethod
+    def _format_package_temp(value: float | None) -> str:
+        if value is None:
+            return "Температура процессора: -- °C (нет данных)"
+        return f"Температура процессора: {value:5.1f} °C"
 
     def _telemetry_failed(self, error: Exception) -> None:
         message = str(error)
@@ -901,6 +918,7 @@ class MainWindow(QMainWindow):
             logger.warning("CPU telemetry read failed: %s", error)
         self._telemetry_error = message
         self.telemetry_label.setText(f"Ошибка телеметрии: {error}")
+        self.package_temp_label.setText(self._format_package_temp(None))
         self._emit_status()
 
     def _configure_profile_monitor(self) -> None:
