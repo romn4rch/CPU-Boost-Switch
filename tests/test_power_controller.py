@@ -6,13 +6,13 @@ import unittest
 from unittest.mock import patch
 
 from app.core.power_controller import (
-    ApplyError,
     PERFBOOSTMODE_GUID,
+    ApplyError,
     PowerCfgError,
     PowerController,
+    _extract_guid_block,
     decode_powercfg_output,
     parse_ac_dc_values,
-    _extract_guid_block,
 )
 
 SCHEME = "381b4222-f694-41f0-9685-ff5bb260df2e"
@@ -131,9 +131,11 @@ class PowerControllerTests(unittest.TestCase):
     @patch("app.core.power_controller.subprocess.run")
     def test_nonzero_returncode_logs_command_and_streams(self, run):
         run.return_value = completed(["powercfg"], b"out", 7, b"bad")
-        with self.assertLogs("app.core.power_controller", logging.ERROR) as logs:
-            with self.assertRaises(PowerCfgError) as caught:
-                PowerController().get_status()
+        with (
+            self.assertLogs("app.core.power_controller", logging.ERROR) as logs,
+            self.assertRaises(PowerCfgError) as caught,
+        ):
+            PowerController().get_status()
         self.assertEqual(caught.exception.returncode, 7)
         self.assertIn("returncode=7", logs.output[0])
         self.assertIn("stdout='out'", logs.output[0])
@@ -155,9 +157,11 @@ class PowerControllerTests(unittest.TestCase):
         run.side_effect = subprocess.TimeoutExpired(
             ["powercfg", "/getactivescheme"], 10, output=b"partial", stderr=b"late"
         )
-        with self.assertLogs("app.core.power_controller", logging.ERROR) as logs:
-            with self.assertRaises(PowerCfgError) as caught:
-                PowerController().get_status()
+        with (
+            self.assertLogs("app.core.power_controller", logging.ERROR) as logs,
+            self.assertRaises(PowerCfgError) as caught,
+        ):
+            PowerController().get_status()
         self.assertIsNone(caught.exception.returncode)
         self.assertIn("partial", caught.exception.stdout)
         self.assertIn("late", caught.exception.stderr)
@@ -180,6 +184,36 @@ class PowerControllerTests(unittest.TestCase):
             PowerController().apply(ac_value=1)
         self.assertTrue(caught.exception.result.ac_written)
         self.assertTrue(any("вместо 1" in error for error in caught.exception.errors))
+
+    @patch("app.core.power_controller.subprocess.run")
+    def test_hidden_setting_is_diagnosed_without_changing_visibility(self, run):
+        run.side_effect = [
+            completed([], f"Power Scheme GUID: {SCHEME}".encode()),
+            completed([], b"Processor settings without the hidden setting"),
+            completed(
+                [],
+                f"Power Setting GUID: {{{PERFBOOSTMODE_GUID}}}\n".encode()
+                + b"Current AC Power Setting Index: 00000002\n"
+                b"Current DC Power Setting Index: 00000006\n",
+            ),
+        ]
+        with self.assertRaises(PowerCfgError) as caught:
+            PowerController().get_status()
+        self.assertTrue(caught.exception.setting_hidden)
+        self.assertIn("Видимость не менялась", str(caught.exception))
+        self.assertEqual(
+            [call.args[0][1] for call in run.call_args_list],
+            ["/getactivescheme", "/query", "/qh"],
+        )
+
+    @patch("app.core.power_controller.subprocess.run")
+    def test_explicit_unhide_uses_expected_powercfg_arguments(self, run):
+        run.return_value = completed([])
+        PowerController().unhide_perfboostmode()
+        command = run.call_args.args[0]
+        self.assertEqual(command[1], "/attributes")
+        self.assertEqual(command[-1], "-ATTRIB_HIDE")
+        self.assertEqual(run.call_count, 1)
 
 
 if __name__ == "__main__":

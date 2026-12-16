@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QObject, Qt
+from PySide6.QtCore import QObject
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from app.ui.main_window import MODE_LABELS, MainWindow
+from app.utils.resources import resource_path
 
 
 class TrayController(QObject):
@@ -56,6 +57,8 @@ class TrayController(QObject):
         open_action.triggered.connect(self.window.show_window)
         refresh_action = menu.addAction("Обновить статус")
         refresh_action.triggered.connect(self.window.refresh_status)
+        diagnostics_action = menu.addAction("Последние команды")
+        diagnostics_action.triggered.connect(self.window.show_diagnostics)
         theme_action = menu.addAction("Сменить тему")
         theme_action.triggered.connect(self.window.toggle_theme)
         menu.addSeparator()
@@ -116,14 +119,15 @@ class TrayController(QObject):
             "applying": QColor("#f59e0b"),
             "error": QColor("#ef4444"),
         }
-        pixmap = QPixmap(32, 32)
-        pixmap.fill(QColor(0, 0, 0, 0))
+        logo = QIcon(str(resource_path("assets/cpu-boost-switch.ico")))
+        pixmap = logo.pixmap(32, 32)
+        if pixmap.isNull():
+            pixmap = QPixmap(32, 32)
+            pixmap.fill(QColor(0, 0, 0, 0))
         painter = QPainter(pixmap)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QColor("#111827"))
-        painter.setBrush(colors.get(state, colors["loading"]))
-        painter.drawEllipse(2, 2, 28, 28)
         painter.setPen(QColor("#ffffff"))
-        painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, "B")
+        painter.setBrush(colors.get(state, colors["loading"]))
+        painter.drawEllipse(20, 20, 11, 11)
         painter.end()
         return QIcon(pixmap)

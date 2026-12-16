@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-import logging
 import locale
+import logging
 import os
 import re
 import subprocess
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Sequence
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +49,7 @@ class PowerCfgError(RuntimeError):
         returncode: int | None,
         stdout: str,
         stderr: str,
+        setting_hidden: bool = False,
     ) -> None:
         detail = stderr.strip() or stdout.strip()
         super().__init__(f"{message} {detail}" if detail else message)
@@ -56,6 +57,7 @@ class PowerCfgError(RuntimeError):
         self.returncode = returncode
         self.stdout = stdout
         self.stderr = stderr
+        self.setting_hidden = setting_hidden
 
 
 class ApplyError(RuntimeError):
@@ -85,8 +87,56 @@ class PowerController:
 
     def get_status(self) -> PowerStatus:
         scheme_guid, scheme_name, _ = self._active_scheme()
-        ac_value, dc_value, _, _ = self._read_values(scheme_guid)
+        try:
+            ac_value, dc_value, _, _ = self._read_values(scheme_guid)
+        except PowerCfgError as exc:
+            if "отсутствует GUID параметра PERFBOOSTMODE" not in str(exc):
+                raise
+            diagnostic_command = [
+                "powercfg",
+                "/qh",
+                scheme_guid,
+                PROCESSOR_SUBGROUP_GUID,
+            ]
+            try:
+                diagnostic = self._run(diagnostic_command)
+            except PowerCfgError:
+                raise exc
+            if any(
+                guid.lower() == PERFBOOSTMODE_GUID
+                for guid in _GUID_PATTERN.findall(diagnostic.stdout)
+            ):
+                raise PowerCfgError(
+                    "PERFBOOSTMODE скрыт в текущей схеме питания. "
+                    "Windows не показывает скрытые параметры обычной командой. "
+                    "Видимость не менялась; используйте отдельное действие "
+                    "разблокировки, если хотите включить параметр.",
+                    command=diagnostic_command,
+                    returncode=diagnostic.returncode,
+                    stdout=diagnostic.stdout,
+                    stderr=diagnostic.stderr,
+                    setting_hidden=True,
+                ) from exc
+            raise PowerCfgError(
+                "PERFBOOSTMODE отсутствует в параметрах этой схемы или "
+                "не предоставляется Windows/OEM. Автоматически ничего не менялось.",
+                command=diagnostic_command,
+                returncode=diagnostic.returncode,
+                stdout=diagnostic.stdout,
+                stderr=diagnostic.stderr,
+            ) from exc
         return PowerStatus(scheme_guid, scheme_name, ac_value, dc_value)
+
+    def unhide_perfboostmode(self) -> None:
+        """Explicitly expose PERFBOOSTMODE; callers must obtain user confirmation."""
+        command = [
+            "powercfg",
+            "/attributes",
+            PROCESSOR_SUBGROUP_GUID,
+            PERFBOOSTMODE_GUID,
+            "-ATTRIB_HIDE",
+        ]
+        self._run(command)
 
     def apply(
         self, *, ac_value: int | None = None, dc_value: int | None = None
@@ -242,6 +292,7 @@ class PowerController:
             result = subprocess.run(
                 command,
                 capture_output=True,
+                check=False,
                 timeout=self.timeout,
                 shell=False,
             )
@@ -277,6 +328,7 @@ class PowerController:
                 stdout=stdout,
                 stderr=stderr,
             )
+        self._log_command(command, result.returncode, stdout, stderr, "success")
         return subprocess.CompletedProcess(result.args, result.returncode, stdout, stderr)
 
     @staticmethod
@@ -349,15 +401,22 @@ class PowerController:
         stderr: str,
         reason: str,
     ) -> None:
-        logger.error(
+        log = logger.info if reason == "success" else logger.error
+        log(
             "powercfg %s: argv=%r; command=%s; returncode=%r; stdout=%r; stderr=%r",
             reason,
             list(command),
             subprocess.list2cmdline(list(command)),
             returncode,
-            stdout,
-            stderr,
+            _limit_log_text(stdout),
+            _limit_log_text(stderr),
         )
+
+
+def _limit_log_text(text: str, limit: int = 8000) -> str:
+    if len(text) <= limit:
+        return text
+    return text[:limit] + f"… [обрезано, всего {len(text)} символов]"
 
 
 def decode_powercfg_output(output: bytes | str | None) -> str:
