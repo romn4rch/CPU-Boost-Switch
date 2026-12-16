@@ -34,7 +34,7 @@ class TrayController(QObject):
 
     def _build_menu(self) -> QMenu:
         menu = QMenu()
-        mode_menu = menu.addMenu("Быстрый выбор PERFBOOSTMODE")
+        mode_menu = menu.addMenu("Quick select PERFBOOSTMODE")
         for mode, label in MODE_LABELS.items():
             status = self._mode_status(mode)
             mode_submenu = mode_menu.addMenu(f"{label}  ·  {status}")
@@ -43,9 +43,9 @@ class TrayController(QObject):
             mode_action.setChecked(self._mode_is_current(mode))
             self._mode_actions.append((mode, mode_action))
             for target, target_label in (
-                ("ac", "Применить только AC"),
-                ("dc", "Применить только DC"),
-                ("sync", "Применить AC + DC"),
+                ("ac", "Apply to AC only"),
+                ("dc", "Apply to DC only"),
+                ("sync", "Apply to AC + DC"),
             ):
                 action = mode_submenu.addAction(target_label)
                 action.triggered.connect(
@@ -54,14 +54,14 @@ class TrayController(QObject):
                     )
                 )
         menu.addSeparator()
-        open_action = menu.addAction("Открыть окно")
+        open_action = menu.addAction("Open window")
         open_action.triggered.connect(self.window.show_window)
-        refresh_action = menu.addAction("Обновить статус")
+        refresh_action = menu.addAction("Refresh status")
         refresh_action.triggered.connect(self.window.refresh_status)
-        diagnostics_action = menu.addAction("Последние команды")
+        diagnostics_action = menu.addAction("Recent commands")
         diagnostics_action.triggered.connect(self.window.show_diagnostics)
         menu.addSeparator()
-        exit_action = menu.addAction("Выход")
+        exit_action = menu.addAction("Exit")
         exit_action.triggered.connect(self._exit)
         menu.aboutToShow.connect(self._refresh_menu)
         return menu
@@ -83,7 +83,7 @@ class TrayController(QObject):
     def _mode_status(self, mode: int) -> str:
         status = self.window.current_status
         if status is None:
-            return "статус не загружен"
+            return "status not loaded"
         ac = "AC ✓" if status.ac_value == mode else "AC —"
         dc = "DC ✓" if status.dc_value == mode else "DC —"
         return f"{ac}, {dc}"
@@ -107,7 +107,7 @@ class TrayController(QObject):
             "notifications/enabled", True, type=bool
         ):
             return
-        if title == "Быстрое переключение" and not self.window.settings.value(
+        if title == "Quick toggle" and not self.window.settings.value(
             "tray/toastOnToggle", True, type=bool
         ):
             return

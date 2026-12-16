@@ -31,6 +31,8 @@ TOKENS: dict[str, str] = {
     "success": "#30D158",
     "warning": "#FFD60A",
     "danger": "#FF453A",
+    "amber": "#FF9F0A",
+    "teal": "#40C8B4",
     # Metrics
     "radius_lg": "14px",
     "radius_md": "10px",

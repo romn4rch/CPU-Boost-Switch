@@ -68,14 +68,14 @@ class ApplyError(RuntimeError):
         self.errors = tuple(errors)
         pieces = []
         if result.ac_written:
-            pieces.append("AC записано")
+            pieces.append("AC written")
         elif result.requested_ac is not None:
-            pieces.append("AC не записано")
+            pieces.append("AC not written")
         if result.dc_written:
-            pieces.append("DC записано")
+            pieces.append("DC written")
         elif result.requested_dc is not None:
-            pieces.append("DC не записано")
-        summary = "; ".join(pieces) or "изменения не применены"
+            pieces.append("DC not written")
+        summary = "; ".join(pieces) or "no changes applied"
         super().__init__(f"{summary}. " + " ".join(self.errors))
 
 
@@ -92,7 +92,7 @@ class PowerController:
         try:
             ac_value, dc_value, _, _ = self._read_values(scheme_guid)
         except PowerCfgError as exc:
-            if "отсутствует GUID параметра PERFBOOSTMODE" not in str(exc):
+            if "missing the PERFBOOSTMODE setting GUID" not in str(exc):
                 raise
             diagnostic_command = [
                 "powercfg",
@@ -109,10 +109,10 @@ class PowerController:
                 for guid in _GUID_PATTERN.findall(diagnostic.stdout)
             ):
                 raise PowerCfgError(
-                    "PERFBOOSTMODE скрыт в текущей схеме питания. "
-                    "Windows не показывает скрытые параметры обычной командой. "
-                    "Видимость не менялась; используйте отдельное действие "
-                    "разблокировки, если хотите включить параметр.",
+                    "PERFBOOSTMODE is hidden in the current power plan. "
+                    "Windows does not show hidden settings with the regular query. "
+                    "Visibility was not changed; use the separate unhide "
+                    "action if you want to expose the setting.",
                     command=diagnostic_command,
                     returncode=diagnostic.returncode,
                     stdout=diagnostic.stdout,
@@ -120,8 +120,8 @@ class PowerController:
                     setting_hidden=True,
                 ) from exc
             raise PowerCfgError(
-                "PERFBOOSTMODE отсутствует в параметрах этой схемы или "
-                "не предоставляется Windows/OEM. Автоматически ничего не менялось.",
+                "PERFBOOSTMODE is missing from this plan's settings or "
+                "is not provided by Windows/OEM. Nothing was changed automatically.",
                 command=diagnostic_command,
                 returncode=diagnostic.returncode,
                 stdout=diagnostic.stdout,
@@ -160,7 +160,7 @@ class PowerController:
         self, *, ac_value: int | None = None, dc_value: int | None = None
     ) -> ApplyResult:
         if ac_value is None and dc_value is None:
-            raise ValueError("Укажите хотя бы одно значение AC или DC.")
+            raise ValueError("Specify at least one AC or DC value.")
         if ac_value is not None:
             self._validate_mode(ac_value)
         if dc_value is not None:
@@ -192,7 +192,7 @@ class PowerController:
                 self._run(command)
                 activated = True
             except PowerCfgError as exc:
-                errors.append(f"Активация схемы: {exc}")
+                errors.append(f"Plan activation: {exc}")
 
         actual_ac: int | None = None
         actual_dc: int | None = None
@@ -206,7 +206,7 @@ class PowerController:
                 verification_stderr,
             ) = self._read_values(scheme_guid)
         except PowerCfgError as exc:
-            errors.append(f"Проверка результата: {exc}")
+            errors.append(f"Result verification: {exc}")
 
         if actual_ac is not None and ac_value is not None and actual_ac != ac_value:
             errors.append(
@@ -252,21 +252,21 @@ class PowerController:
         unique_guids = list(dict.fromkeys(guid.lower() for guid in guids))
         if len(unique_guids) != 1:
             raise self._parse_error(
-                "Не удалось однозначно определить GUID активной схемы питания.",
+                "Could not unambiguously determine the active power plan GUID.",
                 command,
                 result.returncode,
                 result.stdout,
                 result.stderr,
             )
-        scheme_guid = self._validate_guid(unique_guids[0], "активной схемы")
+        scheme_guid = self._validate_guid(unique_guids[0], "active plan")
         name_match = re.search(r"\(([^()]*)\)\s*$", result.stdout.strip())
-        scheme_name = name_match.group(1).strip() if name_match else "Активная схема"
+        scheme_name = name_match.group(1).strip() if name_match else "Active plan"
         return scheme_guid, scheme_name, result.stdout
 
     def _read_values(self, scheme_guid: str) -> tuple[int, int, str, str]:
-        scheme_guid = self._validate_guid(scheme_guid, "схемы")
-        self._validate_guid(PROCESSOR_SUBGROUP_GUID, "подгруппы процессора")
-        self._validate_guid(PERFBOOSTMODE_GUID, "параметра PERFBOOSTMODE")
+        scheme_guid = self._validate_guid(scheme_guid, "plan")
+        self._validate_guid(PROCESSOR_SUBGROUP_GUID, "processor subgroup")
+        self._validate_guid(PERFBOOSTMODE_GUID, "PERFBOOSTMODE setting")
         command = [
             "powercfg",
             "/query",
@@ -288,9 +288,9 @@ class PowerController:
         return ac_value, dc_value, result.stdout, result.stderr
 
     def _write_value(self, scheme_guid: str, power_source: str, value: int) -> None:
-        scheme_guid = self._validate_guid(scheme_guid, "схемы")
-        self._validate_guid(PROCESSOR_SUBGROUP_GUID, "подгруппы процессора")
-        self._validate_guid(PERFBOOSTMODE_GUID, "параметра PERFBOOSTMODE")
+        scheme_guid = self._validate_guid(scheme_guid, "plan")
+        self._validate_guid(PROCESSOR_SUBGROUP_GUID, "processor subgroup")
+        self._validate_guid(PERFBOOSTMODE_GUID, "PERFBOOSTMODE setting")
         self._validate_mode(value)
         if power_source not in {"ac", "dc"}:
             raise ValueError("power_source must be 'ac' or 'dc'")
@@ -323,7 +323,7 @@ class PowerController:
                 command, None, stdout, stderr, "timeout", duration_ms
             )
             raise PowerCfgError(
-                f"Команда powercfg превысила лимит {self.timeout:g} с.",
+                f"powercfg exceeded the {self.timeout:g} s timeout.",
                 command=command,
                 returncode=None,
                 stdout=stdout,
@@ -335,7 +335,7 @@ class PowerController:
                 command, None, "", str(exc), "launch failure", duration_ms
             )
             raise PowerCfgError(
-                f"Не удалось запустить powercfg: {exc}",
+                f"Could not start powercfg: {exc}",
                 command=command,
                 returncode=None,
                 stdout="",
@@ -350,7 +350,7 @@ class PowerController:
                 command, result.returncode, stdout, stderr, "failure", duration_ms
             )
             raise PowerCfgError(
-                f"powercfg завершился с кодом {result.returncode}.",
+                f"powercfg exited with code {result.returncode}.",
                 command=command,
                 returncode=result.returncode,
                 stdout=stdout,
@@ -364,16 +364,16 @@ class PowerController:
     @staticmethod
     def _validate_guid(value: str, label: str) -> str:
         if not isinstance(value, str) or _GUID_PATTERN.fullmatch(value) is None:
-            raise ValueError(f"Некорректный GUID {label}: {value!r}")
+            raise ValueError(f"Invalid {label} GUID: {value!r}")
         try:
             return str(uuid.UUID(value))
         except ValueError as exc:
-            raise ValueError(f"Некорректный GUID {label}: {value!r}") from exc
+            raise ValueError(f"Invalid {label} GUID: {value!r}") from exc
 
     @staticmethod
     def _validate_mode(value: int) -> None:
         if isinstance(value, bool) or not isinstance(value, int) or value not in SUPPORTED_MODES:
-            raise ValueError("PERFBOOSTMODE должен быть целым числом от 0 до 6.")
+            raise ValueError("PERFBOOSTMODE must be an integer from 0 to 6.")
 
     @staticmethod
     def _parse_error(
@@ -410,8 +410,8 @@ class PowerController:
             PROCESSOR_SUBGROUP_GUID,
         ]
         message = (
-            f"powercfg сообщил об успехе, но повторное чтение вернуло "
-            f"{source}={actual} вместо {requested}."
+            f"powercfg reported success, but re-reading returned "
+            f"{source}={actual} instead of {requested}."
         )
         logger.error(
             "powercfg verification mismatch: command=%r (Windows: %s); "
@@ -450,24 +450,24 @@ def _validated_power_scheme_path(
     file_path: str | os.PathLike[str], *, must_exist: bool = False
 ) -> Path:
     if not isinstance(file_path, (str, os.PathLike)):
-        raise TypeError("Укажите путь к файлу схемы питания.")
+        raise TypeError("Specify the power plan file path.")
     raw_path = os.fspath(file_path)
     if "\x00" in raw_path:
-        raise ValueError("Путь к схеме питания содержит недопустимый символ.")
+        raise ValueError("The power plan path contains an invalid character.")
     path = Path(raw_path).expanduser().resolve()
     if path.suffix.casefold() != ".pow":
-        raise ValueError("Резервная копия схемы должна иметь расширение .pow.")
+        raise ValueError("The power plan backup must have a .pow extension.")
     if must_exist and (not path.is_file() or path.stat().st_size == 0):
-        raise ValueError("Файл резервной копии не найден или пуст.")
+        raise ValueError("The backup file is missing or empty.")
     if not must_exist and not path.parent.is_dir():
-        raise ValueError("Папка для резервной копии не существует.")
+        raise ValueError("The backup folder does not exist.")
     return path
 
 
 def _limit_log_text(text: str, limit: int = 8000) -> str:
     if len(text) <= limit:
         return text
-    return text[:limit] + f"… [обрезано, всего {len(text)} символов]"
+    return text[:limit] + f"… [truncated, {len(text)} characters total]"
 
 
 def decode_powercfg_output(output: bytes | str | None) -> str:
@@ -520,7 +520,7 @@ def _decode_quality(text: str) -> tuple[int, int]:
 
 
 def _extract_guid_block(output: str, expected_guid: str) -> str:
-    expected = PowerController._validate_guid(expected_guid, "параметра")
+    expected = PowerController._validate_guid(expected_guid, "setting")
     lines = output.splitlines()
     start = next(
         (
@@ -532,7 +532,7 @@ def _extract_guid_block(output: str, expected_guid: str) -> str:
     )
     if start is None:
         raise ValueError(
-            f"В выводе powercfg отсутствует GUID параметра PERFBOOSTMODE ({expected})."
+            f"powercfg output is missing the PERFBOOSTMODE setting GUID ({expected})."
         )
     end = len(lines)
     for index in range(start + 1, len(lines)):
@@ -566,6 +566,6 @@ def parse_ac_dc_values(output: str) -> tuple[int, int]:
         return ac_values[-1], dc_values[-1]
     if len(candidates) < 2:
         raise ValueError(
-            "Не удалось разобрать текущие AC/DC индексы PERFBOOSTMODE из powercfg."
+            "Could not parse the current PERFBOOSTMODE AC/DC indexes from powercfg."
         )
     return candidates[-2][1], candidates[-1][1]
