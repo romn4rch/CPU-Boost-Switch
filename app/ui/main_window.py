@@ -455,14 +455,21 @@ class MainWindow(QMainWindow):
         self._show_diagnostics()
 
     def toggle_favorite_mode(self) -> None:
+        # Mirrors toggle_tray_mode()'s quick-toggle pair (tray/modeA ↔
+        # tray/modeB) so the hotkey and the tray left-click switch between
+        # the same two user-selected modes (see issue #8).
+        first = self.settings.value("tray/modeA", 0, type=int)
+        second = self.settings.value("tray/modeB", 2, type=int)
         status = self.current_status
         mode = (
-            2
-            if status is not None and status.ac_value == 0 and status.dc_value == 0
-            else 0
+            second
+            if status is not None
+            and status.ac_value == first
+            and status.dc_value == first
+            else first
         )
         self._apply_with_notification(
-            mode, "Горячая клавиша", MODE_LABELS[mode]
+            mode, "Горячая клавиша", MODE_LABELS.get(mode, str(mode))
         )
 
     def cycle_mode(self) -> None:
@@ -518,10 +525,12 @@ class MainWindow(QMainWindow):
             if (
                 native_message.message == windows_integration.WM_POWERBROADCAST
                 and native_message.wParam
-                in (
-                    windows_integration.PBT_APMPOWERSTATUSCHANGE,
-                    windows_integration.PBT_POWERSETTINGCHANGE,
-                )
+                == windows_integration.PBT_APMPOWERSTATUSCHANGE
+                # PBT_POWERSETTINGCHANGE is intentionally not handled here: it is
+                # only delivered after RegisterPowerSettingNotification(), which
+                # this app never calls. AC/DC transitions are already detected
+                # via PBT_APMPOWERSTATUSCHANGE, which Windows broadcasts without
+                # any registration (see issue #10).
             ):
                 QTimer.singleShot(0, self._poll_power_source)
                 QTimer.singleShot(0, self._poll_profile)
