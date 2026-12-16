@@ -23,6 +23,7 @@ class TrayController(QObject):
         self.tray.show()
         self.window.statusChanged.connect(self._update_status)
         self.window.stateChanged.connect(self._update_state)
+        self.window.notificationRequested.connect(self._show_notification)
         self.window.set_tray_available(
             QSystemTrayIcon.isSystemTrayAvailable() and self.tray.isVisible()
         )
@@ -98,11 +99,26 @@ class TrayController(QObject):
         )
 
     def _activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
-        if reason in (
-            QSystemTrayIcon.ActivationReason.Trigger,
-            QSystemTrayIcon.ActivationReason.DoubleClick,
-        ):
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            self.window.toggle_tray_mode()
+        elif reason == QSystemTrayIcon.ActivationReason.DoubleClick:
             self.window.show_window()
+
+    def _show_notification(self, title: str, message: str) -> None:
+        if not self.window.settings.value(
+            "notifications/enabled", True, type=bool
+        ):
+            return
+        if title == "Быстрое переключение" and not self.window.settings.value(
+            "tray/toastOnToggle", True, type=bool
+        ):
+            return
+        self.tray.showMessage(
+            title,
+            message,
+            QSystemTrayIcon.MessageIcon.Information,
+            2500,
+        )
 
     def _exit(self) -> None:
         self.window.shutdown()
