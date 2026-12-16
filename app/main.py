@@ -13,6 +13,7 @@ from app.ui.main_window import MainWindow
 from app.ui.tray import TrayController
 from app.utils.logger import configure_logging
 from app.utils.resources import resource_path
+from app.version import __version__
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,7 @@ def main() -> int:
     log_path = configure_logging()
     app = QApplication(sys.argv)
     app.setApplicationName("CPU Boost Switch")
+    app.setApplicationVersion(__version__)
     app.setOrganizationName("CPUBoostSwitch")
     app.setQuitOnLastWindowClosed(False)
     app.setWindowIcon(QIcon(str(resource_path("assets/cpu-boost-switch.ico"))))
@@ -76,7 +78,7 @@ def main() -> int:
         window.hide()
     else:
         window.show()
-    logger.info("CPU Boost Switch started; log file: %s", log_path)
+    logger.info("CPU Boost Switch v%s started; log file: %s", __version__, log_path)
     return app.exec()
 
 

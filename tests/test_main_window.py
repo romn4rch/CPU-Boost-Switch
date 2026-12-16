@@ -5,7 +5,7 @@ import tempfile
 import unittest
 import uuid
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 _PYSIDE6_AVAILABLE = importlib.util.find_spec("PySide6") is not None
 
@@ -98,6 +98,34 @@ class MainWindowHotkeyTrayModeTests(unittest.TestCase):
         self.window.toggle_favorite_mode()
 
         self.assertEqual(applied, [2])
+
+    def test_all_views_are_navigable_and_missing_temperature_is_safe(self):
+        from app.core.telemetry import TelemetrySample
+
+        views = (
+            self.window.overview_view,
+            self.window.automation_view,
+            self.window.shortcuts_view,
+            self.window.telemetry_view,
+        )
+        self.assertEqual(self.window.stacked_widget.count(), 4)
+        for index, view in enumerate(views):
+            self.window._navigate_to(index)
+            self.assertIs(self.window.stacked_widget.currentWidget(), view)
+
+        self.window._telemetry_updated(TelemetrySample(None, None, None))
+        self.assertEqual(self.window.overview_view.temp_value_label.text(), "--")
+        self.assertEqual(self.window.telemetry_view.temp_value_label.text(), "--")
+
+        from app.version import __version__
+
+        self.assertIn(f"v{__version__}", self.window.windowTitle())
+        with patch("app.ui.main_window.admin.is_admin", return_value=False):
+            self.window.set_admin_status()
+            self.assertEqual(self.window.admin_pill.text(), "Обычный запуск")
+        with patch("app.ui.main_window.admin.is_admin", return_value=True):
+            self.window.set_admin_status()
+            self.assertEqual(self.window.admin_pill.text(), "Администратор")
 
 
 if __name__ == "__main__":
