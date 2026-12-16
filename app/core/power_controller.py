@@ -5,9 +5,11 @@ import logging
 import os
 import re
 import subprocess
+import time
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -137,6 +139,22 @@ class PowerController:
             "-ATTRIB_HIDE",
         ]
         self._run(command)
+
+    def export_active_scheme(self, file_path: str | os.PathLike[str]) -> Path:
+        path = _validated_power_scheme_path(file_path)
+        scheme_guid, _, _ = self._active_scheme()
+        self._run(["powercfg", "/export", str(path), scheme_guid])
+        return path
+
+    def import_power_scheme(
+        self, file_path: str | os.PathLike[str], *, activate: bool = True
+    ) -> str:
+        path = _validated_power_scheme_path(file_path, must_exist=True)
+        imported_guid = str(uuid.uuid4())
+        self._run(["powercfg", "/import", str(path), imported_guid])
+        if activate:
+            self._run(["powercfg", "/setactive", imported_guid])
+        return imported_guid
 
     def apply(
         self, *, ac_value: int | None = None, dc_value: int | None = None
@@ -288,6 +306,7 @@ class PowerController:
         self._run(command)
 
     def _run(self, command: list[str]) -> subprocess.CompletedProcess[str]:
+        started_at = time.perf_counter()
         try:
             result = subprocess.run(
                 command,
@@ -297,9 +316,12 @@ class PowerController:
                 shell=False,
             )
         except subprocess.TimeoutExpired as exc:
+            duration_ms = round((time.perf_counter() - started_at) * 1000)
             stdout = decode_powercfg_output(exc.stdout)
             stderr = decode_powercfg_output(exc.stderr)
-            self._log_command(command, None, stdout, stderr, "timeout")
+            self._log_command(
+                command, None, stdout, stderr, "timeout", duration_ms
+            )
             raise PowerCfgError(
                 f"Команда powercfg превысила лимит {self.timeout:g} с.",
                 command=command,
@@ -308,7 +330,10 @@ class PowerController:
                 stderr=stderr,
             ) from exc
         except OSError as exc:
-            self._log_command(command, None, "", str(exc), "launch failure")
+            duration_ms = round((time.perf_counter() - started_at) * 1000)
+            self._log_command(
+                command, None, "", str(exc), "launch failure", duration_ms
+            )
             raise PowerCfgError(
                 f"Не удалось запустить powercfg: {exc}",
                 command=command,
@@ -319,8 +344,11 @@ class PowerController:
 
         stdout = decode_powercfg_output(result.stdout)
         stderr = decode_powercfg_output(result.stderr)
+        duration_ms = round((time.perf_counter() - started_at) * 1000)
         if result.returncode != 0:
-            self._log_command(command, result.returncode, stdout, stderr, "failure")
+            self._log_command(
+                command, result.returncode, stdout, stderr, "failure", duration_ms
+            )
             raise PowerCfgError(
                 f"powercfg завершился с кодом {result.returncode}.",
                 command=command,
@@ -328,7 +356,9 @@ class PowerController:
                 stdout=stdout,
                 stderr=stderr,
             )
-        self._log_command(command, result.returncode, stdout, stderr, "success")
+        self._log_command(
+            command, result.returncode, stdout, stderr, "success", duration_ms
+        )
         return subprocess.CompletedProcess(result.args, result.returncode, stdout, stderr)
 
     @staticmethod
@@ -400,17 +430,38 @@ class PowerController:
         stdout: str,
         stderr: str,
         reason: str,
+        duration_ms: int | None = None,
     ) -> None:
         log = logger.info if reason == "success" else logger.error
         log(
-            "powercfg %s: argv=%r; command=%s; returncode=%r; stdout=%r; stderr=%r",
+            "powercfg %s: duration_ms=%r; argv=%r; command=%s; "
+            "returncode=%r; stdout=%r; stderr=%r",
             reason,
+            duration_ms,
             list(command),
             subprocess.list2cmdline(list(command)),
             returncode,
             _limit_log_text(stdout),
             _limit_log_text(stderr),
         )
+
+
+def _validated_power_scheme_path(
+    file_path: str | os.PathLike[str], *, must_exist: bool = False
+) -> Path:
+    if not isinstance(file_path, (str, os.PathLike)):
+        raise TypeError("Укажите путь к файлу схемы питания.")
+    raw_path = os.fspath(file_path)
+    if "\x00" in raw_path:
+        raise ValueError("Путь к схеме питания содержит недопустимый символ.")
+    path = Path(raw_path).expanduser().resolve()
+    if path.suffix.casefold() != ".pow":
+        raise ValueError("Резервная копия схемы должна иметь расширение .pow.")
+    if must_exist and (not path.is_file() or path.stat().st_size == 0):
+        raise ValueError("Файл резервной копии не найден или пуст.")
+    if not must_exist and not path.parent.is_dir():
+        raise ValueError("Папка для резервной копии не существует.")
+    return path
 
 
 def _limit_log_text(text: str, limit: int = 8000) -> str:

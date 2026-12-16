@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import logging
 import subprocess
+import tempfile
 import unittest
+import uuid
+from pathlib import Path
 from unittest.mock import patch
 
 from app.core.power_controller import (
@@ -23,6 +26,42 @@ def completed(args, output: bytes = b"", returncode: int = 0, stderr: bytes = b"
 
 
 class PowerControllerTests(unittest.TestCase):
+    def test_power_scheme_export_and_import_validate_paths_and_use_argument_lists(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "backup.pow"
+            backup = Path(directory) / "restore.pow"
+            backup.write_bytes(b"mock power scheme")
+            controller = PowerController()
+            with patch.object(controller, "_run") as run:
+                run.return_value = subprocess.CompletedProcess(
+                    [], 0, f"Power Scheme GUID: {SCHEME} (Balanced)", ""
+                )
+                self.assertEqual(
+                    controller.export_active_scheme(destination), destination.resolve()
+                )
+                export_call = run.call_args_list[1].args[0]
+                self.assertEqual(export_call[:2], ["powercfg", "/export"])
+                self.assertEqual(export_call[2], str(destination.resolve()))
+                self.assertEqual(export_call[3], SCHEME)
+
+                imported = controller.import_power_scheme(backup)
+                uuid.UUID(imported)
+                self.assertEqual(run.call_args_list[2].args[0][:3], [
+                    "powercfg",
+                    "/import",
+                    str(backup.resolve()),
+                ])
+                self.assertEqual(run.call_args_list[2].args[0][3], imported)
+                self.assertEqual(run.call_args_list[3].args[0], [
+                    "powercfg",
+                    "/setactive",
+                    imported,
+                ])
+            with self.assertRaises(ValueError):
+                controller.export_active_scheme(Path(directory) / "bad.txt")
+            with self.assertRaises(ValueError):
+                controller.import_power_scheme(Path(directory) / "missing.pow")
+
     def test_parses_english_ac_dc_and_hex_indices(self):
         output = """
         Current AC Power Setting Index: 0x00000002
@@ -140,6 +179,18 @@ class PowerControllerTests(unittest.TestCase):
         self.assertIn("returncode=7", logs.output[0])
         self.assertIn("stdout='out'", logs.output[0])
         self.assertIn("stderr='bad'", logs.output[0])
+
+    def test_command_diagnostics_include_elapsed_duration(self):
+        with self.assertLogs("app.core.power_controller", logging.INFO) as logs:
+            PowerController._log_command(
+                ["powercfg", "/getactivescheme"],
+                0,
+                "",
+                "",
+                "success",
+                321,
+            )
+        self.assertIn("duration_ms=321", logs.output[0])
 
     @patch("app.core.power_controller.subprocess.run")
     def test_invalid_mode_is_rejected_before_any_command(self, run):

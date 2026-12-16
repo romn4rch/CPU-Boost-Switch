@@ -10,6 +10,55 @@ from app.core import windows_integration
 
 
 class WindowsIntegrationTests(unittest.TestCase):
+    def test_hotkey_parser_supports_existing_default_and_rejects_ambiguous_keys(self):
+        self.assertEqual(
+            windows_integration.parse_hotkey("Ctrl+Alt+F12"),
+            (windows_integration.MOD_CONTROL | windows_integration.MOD_ALT, 0x7B),
+        )
+        with self.assertRaises(ValueError):
+            windows_integration.parse_hotkey("Ctrl+Ctrl+F12")
+        with self.assertRaises(ValueError):
+            windows_integration.parse_hotkey("F12")
+
+    def test_configurable_hotkey_registers_without_key_repeat(self):
+        user32 = types.SimpleNamespace(RegisterHotKey=Mock(return_value=1))
+        with (
+            patch("app.core.windows_integration.os.name", "nt"),
+            patch.object(
+                ctypes, "windll", types.SimpleNamespace(user32=user32), create=True
+            ),
+        ):
+            self.assertTrue(
+                windows_integration.register_hotkey(123, 2, "Ctrl+Shift+F11")
+            )
+        user32.RegisterHotKey.assert_called_once_with(
+            123,
+            2,
+            windows_integration.MOD_CONTROL
+            | windows_integration.MOD_SHIFT
+            | windows_integration.MOD_NOREPEAT,
+            0x7A,
+        )
+
+    def test_running_process_names_uses_tasklist_without_shell(self):
+        result = types.SimpleNamespace(
+            returncode=0,
+            stdout=b'"Game.EXE","123","Console","1","10 K"\r\n'
+            b'"other.exe","456","Console","1","20 K"\r\n',
+            stderr=b"",
+        )
+        with (
+            patch("app.core.windows_integration.os.name", "nt"),
+            patch(
+                "app.core.windows_integration.subprocess.run", return_value=result
+            ) as run,
+        ):
+            self.assertEqual(
+                windows_integration.running_process_names(),
+                {"game.exe", "other.exe"},
+            )
+        self.assertIs(run.call_args.kwargs["shell"], False)
+
     def test_power_source_api_is_mocked_for_ac_battery_and_unknown(self):
         for line_status, expected in ((1, True), (0, False), (255, None)):
             with self.subTest(line_status=line_status):
@@ -39,8 +88,19 @@ class WindowsIntegrationTests(unittest.TestCase):
                 ctypes, "windll", types.SimpleNamespace(user32=user32), create=True
             ),
         ):
-            self.assertFalse(windows_integration.register_favorite_hotkey(123))
-        user32.RegisterHotKey.assert_called_once_with(123, 1, 3, 0x7B)
+            self.assertFalse(
+                windows_integration.register_hotkey(
+                    123, windows_integration.HOTKEY_ID, "Ctrl+Alt+F12"
+                )
+            )
+        user32.RegisterHotKey.assert_called_once_with(
+            123,
+            windows_integration.HOTKEY_ID,
+            windows_integration.MOD_CONTROL
+            | windows_integration.MOD_ALT
+            | windows_integration.MOD_NOREPEAT,
+            0x7B,
+        )
 
     def test_source_mode_autostart_command_has_a_minimized_python_entrypoint(self):
         command = windows_integration.autostart_command()
