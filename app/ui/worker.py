@@ -18,7 +18,7 @@ class Worker(QRunnable):
     def run(self) -> None:
         try:
             self.signals.result.emit(self.function())
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             self.signals.error.emit(exc)
         finally:
             self.signals.finished.emit()

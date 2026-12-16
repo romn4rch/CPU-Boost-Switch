@@ -28,3 +28,16 @@ def configure_logging() -> Path:
         )
         root.addHandler(handler)
     return log_path
+
+
+def recent_power_commands(log_path: Path, limit: int = 100) -> list[str]:
+    if not 1 <= limit <= 100:
+        raise ValueError("limit must be between 1 and 100")
+    if not log_path.exists():
+        return []
+    with log_path.open("r", encoding="utf-8", errors="replace") as log_file:
+        return [
+            line.rstrip()
+            for line in log_file
+            if "powercfg " in line
+        ][-limit:]

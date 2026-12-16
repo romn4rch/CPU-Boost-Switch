@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import sys
 
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app.core import admin
@@ -11,6 +12,7 @@ from app.core.single_instance import SingleInstance
 from app.ui.main_window import MainWindow
 from app.ui.tray import TrayController
 from app.utils.logger import configure_logging
+from app.utils.resources import resource_path
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +23,7 @@ def main() -> int:
     app.setApplicationName("CPU Boost Switch")
     app.setOrganizationName("CPUBoostSwitch")
     app.setQuitOnLastWindowClosed(False)
+    app.setWindowIcon(QIcon(str(resource_path("assets/cpu-boost-switch.ico"))))
 
     instance = SingleInstance()
     try:
@@ -45,13 +48,16 @@ def main() -> int:
         app.quit()
 
     controller = PowerController()
-    window = MainWindow(controller, restart_elevated)
+    window = MainWindow(controller, restart_elevated, log_path)
     tray = TrayController(window)
     instance.showRequested.connect(window.show_window)
     app.aboutToQuit.connect(window.shutdown)
     app.aboutToQuit.connect(tray.shutdown)
     app.aboutToQuit.connect(instance.close)
-    window.show()
+    if "--minimized" in sys.argv:
+        window.hide()
+    else:
+        window.show()
     logger.info("CPU Boost Switch started; log file: %s", log_path)
     return app.exec()
 
