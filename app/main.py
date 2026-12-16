@@ -17,6 +17,19 @@ from app.utils.resources import resource_path
 logger = logging.getLogger(__name__)
 
 
+def build_restart_failure_error(original: OSError) -> OSError:
+    """Build the error raised when restarting the single-instance server fails
+    after an elevation attempt also failed.
+
+    Preserves and surfaces the original relaunch/UAC error message instead of
+    discarding it (see issue #9), while chaining the original exception via
+    ``from`` for diagnostics.
+    """
+    return OSError(
+        f"{original} (дополнительно не удалось восстановить сервер приложения)"
+    )
+
+
 def main() -> int:
     log_path = configure_logging()
     app = QApplication(sys.argv)
@@ -39,9 +52,14 @@ def main() -> int:
         instance.close()
         try:
             admin.relaunch_as_admin()
-        except OSError:
+        except OSError as exc:
             if not instance.start():
-                raise OSError("Не удалось восстановить сервер приложения.")
+                logger.error(
+                    "Failed to restart single-instance server after relaunch "
+                    "failure: %s",
+                    exc,
+                )
+                raise build_restart_failure_error(exc) from exc
             raise
         window.shutdown()
         tray.shutdown()
