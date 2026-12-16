@@ -46,6 +46,7 @@ from app.ui.views.telemetry import TelemetryLogsView
 from app.ui.worker import Worker
 from app.utils.logger import recent_power_commands
 from app.utils.resources import resource_path
+from app.version import __version__
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +98,7 @@ class MainWindow(QMainWindow):
             self.profile_config = ProfileConfig()
             self._profile_load_error = str(exc)
 
-        self.setWindowTitle("CPU Boost Switch")
+        self.setWindowTitle(f"CPU Boost Switch v{__version__}")
         self.resize(860, 620)
         self.setMinimumSize(760, 540)
         self._build_ui()
