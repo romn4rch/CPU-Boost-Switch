@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from app.core.subprocess_utils import run_hidden
+
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 APP_RUN_NAME = "CPUBoostSwitch"
 HOTKEY_ID = 1
@@ -149,13 +151,7 @@ def unregister_hotkeys(hwnd: int, hotkey_ids: tuple[int, ...]) -> bool:
 def running_process_names() -> set[str]:
     if os.name != "nt":
         return set()
-    result = subprocess.run(
-        ["tasklist", "/fo", "csv", "/nh"],
-        capture_output=True,
-        check=False,
-        timeout=10,
-        shell=False,
-    )
+    result = run_hidden(["tasklist", "/fo", "csv", "/nh"], timeout=10)
     if result.returncode:
         detail = result.stderr.decode(errors="replace").strip()
         raise OSError(f"Could not list processes: {detail}")

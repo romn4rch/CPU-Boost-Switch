@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.ui.constants import TEMP_HINT
 from app.ui.widgets import (
     SegmentedControl,
     ToggleSwitch,
@@ -70,6 +71,8 @@ class TelemetryLogsView(QWidget):
         clock_card, self.clock_value_label = metric_card("CPU clock", "GHz")
         load_card, self.load_value_label = metric_card("CPU load", "%")
         temp_card, self.temp_value_label = metric_card("Package temp", "°C", accent="teal")
+        temp_card.setToolTip(TEMP_HINT)
+        self.temp_value_label.setToolTip(TEMP_HINT)
         metrics.addWidget(clock_card, 0, 0)
         metrics.addWidget(load_card, 0, 1)
         metrics.addWidget(temp_card, 0, 2)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import ctypes
 import os
 import threading
+import time
 from ctypes import wintypes
 from dataclasses import dataclass
 
@@ -34,8 +35,16 @@ class _ProcessorPowerInfo(ctypes.Structure):
 def read_telemetry() -> TelemetrySample:
     if os.name != "nt":
         raise OSError("Telemetry is only available on Windows.")
-    frequencies = _read_frequencies()
+    try:
+        frequencies = _read_frequencies()
+    except OSError:
+        frequencies = []
     usage = _read_cpu_usage()
+    if usage is None:
+        # The first sample only primes the baseline; take a second one so the
+        # very first poll after launch already reports a real load value.
+        time.sleep(0.2)
+        usage = _read_cpu_usage()
     return TelemetrySample(
         frequency_mhz=(sum(frequencies) / len(frequencies) if frequencies else None),
         usage_percent=usage,

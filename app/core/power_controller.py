@@ -11,6 +11,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.core.subprocess_utils import run_hidden
+
 logger = logging.getLogger(__name__)
 
 PROCESSOR_SUBGROUP_GUID = "54533251-82be-4824-96c1-47b60b740d00"
@@ -28,6 +30,22 @@ class PowerStatus:
     scheme_name: str
     ac_value: int
     dc_value: int
+
+
+_KNOWN_SCHEME_NAMES = {
+    "381b4222-f694-41f0-9685-ff5bb260df2e": "Balanced",
+    "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c": "High performance",
+    "a1841308-3541-4fab-bc81-f71556f20b4a": "Power saver",
+    "e9a42b02-d5df-448d-aa00-03f14749eb61": "Ultimate Performance",
+}
+
+
+def friendly_scheme_name(guid: str, name: str) -> str:
+    """Return an English name for built-in schemes, else the scheme's own name."""
+    known = _KNOWN_SCHEME_NAMES.get((guid or "").strip().lower())
+    if known:
+        return known
+    return (name or "").strip() or (guid or "").strip()
 
 
 @dataclass(frozen=True)
@@ -308,13 +326,7 @@ class PowerController:
     def _run(self, command: list[str]) -> subprocess.CompletedProcess[str]:
         started_at = time.perf_counter()
         try:
-            result = subprocess.run(
-                command,
-                capture_output=True,
-                check=False,
-                timeout=self.timeout,
-                shell=False,
-            )
+            result = run_hidden(command, timeout=self.timeout)
         except subprocess.TimeoutExpired as exc:
             duration_ms = round((time.perf_counter() - started_at) * 1000)
             stdout = decode_powercfg_output(exc.stdout)

@@ -7,3 +7,8 @@ MODE_LABELS = {
     5: "5 — Aggressive At Guaranteed",
     6: "6 — Efficient Aggressive At Guaranteed",
 }
+
+TEMP_HINT = (
+    "Requires a supported sensor provider (LibreHardwareMonitor) "
+    "and/or Administrator rights"
+)
