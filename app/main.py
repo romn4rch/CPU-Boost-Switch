@@ -48,6 +48,13 @@ def main() -> int:
         logger.exception("Unable to start single-instance server")
         return 1
     if not primary:
+        if instance.legacy_instance:
+            QMessageBox.information(
+                None,
+                "CPU Boost Switch",
+                "An older version of CPU Boost Switch is already running. "
+                "Quit it from the tray icon (Exit), then start this version again.",
+            )
         return 0
 
     def restart_elevated() -> None:
@@ -71,6 +78,15 @@ def main() -> int:
     window = MainWindow(controller, restart_elevated, log_path)
     tray = TrayController(window)
     instance.showRequested.connect(window.show_window)
+
+    def yield_to_newer(version: str) -> None:
+        logger.info("Newer version %s started; shutting down this instance", version)
+        window.shutdown()
+        tray.shutdown()
+        instance.close()
+        app.quit()
+
+    instance.takeoverRequested.connect(yield_to_newer)
     app.aboutToQuit.connect(window.shutdown)
     app.aboutToQuit.connect(tray.shutdown)
     app.aboutToQuit.connect(instance.close)

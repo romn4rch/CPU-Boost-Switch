@@ -28,6 +28,7 @@ from app.core.power_controller import (
     ApplyResult,
     PowerController,
     PowerStatus,
+    friendly_scheme_name,
 )
 from app.core.telemetry import TelemetrySample, read_telemetry
 from app.core.user_profiles import (
@@ -195,7 +196,7 @@ class MainWindow(QMainWindow):
         sidebar.setObjectName("Sidebar")
         sidebar.setFixedWidth(210)
         layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(0, 16, 0, 16)
+        layout.setContentsMargins(10, 16, 10, 16)
         layout.setSpacing(4)
 
         section = QLabel("GENERAL")
@@ -328,7 +329,7 @@ class MainWindow(QMainWindow):
         telemetry = self.telemetry_view
         telemetry.telemetry_enabled_checkbox.blockSignals(True)
         telemetry.telemetry_enabled_checkbox.setChecked(
-            self.settings.value("telemetry/enabled", False, type=bool)
+            self.settings.value("telemetry/enabled", True, type=bool)
         )
         telemetry.telemetry_enabled_checkbox.blockSignals(False)
         telemetry.interval_combo.blockSignals(True)
@@ -460,9 +461,10 @@ class MainWindow(QMainWindow):
 
     def _show_status(self, status: PowerStatus) -> None:
         self.current_status = status
-        self.scheme_pill.setText(f"{status.scheme_name} plan")
+        plan_name = friendly_scheme_name(status.scheme_guid, status.scheme_name)
+        self.scheme_pill.setText(plan_name)
         self.overview_view.scheme_label.setText(
-            f"Power plan: {status.scheme_name}\n{status.scheme_guid}"
+            f"Power plan: {plan_name}\n{status.scheme_guid}"
         )
         self.overview_view.current_values_label.setText(
             f"Current values: AC {self._format_value(status.ac_value)}"
@@ -544,7 +546,7 @@ class MainWindow(QMainWindow):
             else "source unknown"
         )
         telemetry = ""
-        if self.settings.value("telemetry/enabled", False, type=bool):
+        if self.settings.value("telemetry/enabled", True, type=bool):
             if self._telemetry_error:
                 telemetry = " | CPU: error"
             elif self.telemetry_sample is None:
@@ -973,7 +975,7 @@ class MainWindow(QMainWindow):
         self.refresh_status()
 
     def _configure_telemetry(self) -> None:
-        enabled = self.settings.value("telemetry/enabled", False, type=bool)
+        enabled = self.settings.value("telemetry/enabled", True, type=bool)
         interval = self.settings.value("telemetry/interval", 2, type=int)
         self._telemetry_timer.setInterval(interval * 1000)
         if enabled and admin.is_windows():
@@ -1039,7 +1041,15 @@ class MainWindow(QMainWindow):
         if message != self._telemetry_error:
             logger.warning("CPU telemetry read failed: %s", error)
         self._telemetry_error = message
-        self._set_telemetry_cards("--", "--", "--")
+        sample = self.telemetry_sample
+        clock = "--"
+        load = "--"
+        if sample is not None:
+            if sample.frequency_mhz is not None:
+                clock = f"{sample.frequency_mhz:.0f}"
+            if sample.usage_percent is not None:
+                load = f"{sample.usage_percent:.0f}"
+        self._set_telemetry_cards(clock, load, "--")
         self._emit_status()
 
     def _configure_profile_monitor(self) -> None:

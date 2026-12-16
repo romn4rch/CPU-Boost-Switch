@@ -58,7 +58,8 @@ QPushButton#NavItem {{
     border: none;
     border-radius: {radius_md};
     text-align: left;
-    padding: 9px 14px;
+    padding: 9px 14px 9px 18px;
+    min-height: 22px;
     color: {text_secondary};
     font-size: 13px;
 }}

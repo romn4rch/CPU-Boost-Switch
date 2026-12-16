@@ -127,6 +127,38 @@ class MainWindowHotkeyTrayModeTests(unittest.TestCase):
             self.window.set_admin_status()
             self.assertEqual(self.window.admin_pill.text(), "Admin Active")
 
+    def test_telemetry_autostarts_and_feeds_overview(self):
+        from app.core.telemetry import TelemetrySample
+        from app.ui.constants import TEMP_HINT
+        from app.ui.main_window import MainWindow
+
+        with (
+            patch("app.ui.main_window.admin.is_windows", return_value=True),
+            patch.object(MainWindow, "_poll_telemetry") as poll,
+        ):
+            window = MainWindow(self.controller, lambda: None, self._log_path)
+        try:
+            self.assertTrue(window._telemetry_timer.isActive())
+            poll.assert_called()
+            window._telemetry_updated(
+                TelemetrySample(
+                    frequency_mhz=3412.0, usage_percent=27.0, package_temp_c=None
+                )
+            )
+            self.assertEqual(window.overview_view.clock_value_label.text(), "3412")
+            self.assertEqual(window.overview_view.load_value_label.text(), "27")
+            self.assertEqual(window.overview_view.temp_value_label.text(), "--")
+            self.assertEqual(window.overview_view.temp_value_label.toolTip(), TEMP_HINT)
+
+            window._telemetry_failed(RuntimeError("sensor unavailable"))
+            self.assertEqual(window.overview_view.clock_value_label.text(), "3412")
+            self.assertEqual(window.overview_view.load_value_label.text(), "27")
+            self.assertEqual(window.overview_view.temp_value_label.text(), "--")
+        finally:
+            window._telemetry_timer.stop()
+            window._shutting_down = True
+            window.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()
