@@ -11,6 +11,7 @@ internal static class PowerControl
 {
     private const string SubProcessor = "54533251-82be-4824-96c1-47b60b740d00";
     private const string BoostMode = "be337238-0d82-4146-a960-4f3749d470c7";
+    private const int CommandTimeoutMs = 8000;
     private static readonly Regex GuidPattern = new(@"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", RegexOptions.Compiled);
     private static readonly Regex HexPattern = new(@"0x([0-9a-fA-F]{8})", RegexOptions.Compiled);
     private static readonly Encoding OemEncoding = CreateOemEncoding();
@@ -90,13 +91,23 @@ internal static class PowerControl
             }
         };
         process.Start();
-        var stdout = process.StandardOutput.ReadToEnd();
-        var stderr = process.StandardError.ReadToEnd();
-        if (!process.WaitForExit(8000))
+
+        // Читаем оба потока одновременно: иначе процесс может заблокироваться,
+        // заполнив буфер stderr, пока мы ждём конца stdout.
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
+
+        if (!process.WaitForExit(CommandTimeoutMs))
         {
-            process.Kill(true);
+            try { process.Kill(true); } catch { /* процесс уже завершился */ }
             throw new TimeoutException($"Команда {executable} выполнялась слишком долго.");
         }
+
+        // Дожидаемся, пока потоки дочитаются до конца после выхода процесса.
+        process.WaitForExit();
+        var stdout = stdoutTask.GetAwaiter().GetResult();
+        var stderr = stderrTask.GetAwaiter().GetResult();
+
         if (process.ExitCode != 0)
             throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr) ? stdout.Trim() : stderr.Trim());
         return stdout;
