@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
@@ -9,6 +9,8 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using System.Threading.Tasks;
+using System.Windows.Media.Animation;
 using Microsoft.Win32;
 using WinForms = System.Windows.Forms;
 using DrawingIcon = System.Drawing.Icon;
@@ -46,6 +48,7 @@ public partial class MainWindow : Window
     private bool _realExit;
     private bool _startupLaunch;
     private string _activePage = "home";
+    private bool _applyBusy;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct DwmColorizationParams
@@ -68,7 +71,7 @@ public partial class MainWindow : Window
         _settings = _store.Load();
         _thermalActive = _settings.ThermalOverrides.Count > 0;
         _startupLaunch = Environment.GetCommandLineArgs().Any(arg => arg.Equals("--startup", StringComparison.OrdinalIgnoreCase));
-        _telemetryTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _telemetryTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _telemetryTimer.Tick += async (_, _) => await RefreshTelemetryAsync();
         _themeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
         _themeTimer.Tick += (_, _) => RefreshSystemTheme();
@@ -88,6 +91,7 @@ public partial class MainWindow : Window
         RefreshEvents();
         InitializeTray();
         _telemetryTimer.Start();
+        _ = RefreshTelemetryAsync();
         _themeTimer.Start();
 
         if (_settings.ApplyStartup && !_startupLaunch)
@@ -112,7 +116,7 @@ public partial class MainWindow : Window
         try
         {
             var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-            var mica = 2; // DWMSBT_MAINWINDOW
+            var mica = 1; // DWMSBT_NONE: opaque surfaces, no Mica film
             var rounded = 2; // DWMWCP_ROUND
             var dark = IsDarkTheme() ? 1 : 0;
             DwmSetWindowAttribute(hwnd, 38, ref mica, sizeof(int));
@@ -146,10 +150,7 @@ public partial class MainWindow : Window
         var systemAccent = _settings.UseWindowsAccent ? ReadSystemAccent() : null;
         if (systemAccent is not null) colors["AccentBrush"] = systemAccent;
         foreach (var (key, color) in colors) Resources[key] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
-        WindowSurface.Background = new SolidColorBrush(Color.FromArgb(242,
-            ((SolidColorBrush)Resources["WindowBrush"]).Color.R,
-            ((SolidColorBrush)Resources["WindowBrush"]).Color.G,
-            ((SolidColorBrush)Resources["WindowBrush"]).Color.B));
+        WindowSurface.Background = (Brush)Resources["WindowBrush"];
         ThemeButton.Content = dark ? "\uE706" : "\uE793";
         ThemeButton.Foreground = (Brush)Resources["TextBrush"];
         CloseButton.MouseEnter -= CloseButton_MouseEnter;
@@ -211,9 +212,9 @@ public partial class MainWindow : Window
                 Visible = true,
             };
             var menu = new WinForms.ContextMenuStrip();
-            menu.Items.Add("Включить CPU Boost", null, (_, _) => Dispatcher.Invoke(() => ApplyPreset("max", "Включён из системного трея")));
-            menu.Items.Add("Выключить CPU Boost", null, (_, _) => Dispatcher.Invoke(() => ApplyPreset("eco", "Выключен из системного трея")));
-            menu.Items.Add("Баланс", null, (_, _) => Dispatcher.Invoke(() => ApplyPreset("balance", "Выбран профиль «Баланс» из трея")));
+            menu.Items.Add("Включить CPU Boost", null, (_, _) => Dispatcher.BeginInvoke(new Action(async () => await ApplyPresetAsync("max", "Включён из системного трея"))));
+            menu.Items.Add("Выключить CPU Boost", null, (_, _) => Dispatcher.BeginInvoke(new Action(async () => await ApplyPresetAsync("eco", "Выключен из системного трея"))));
+            menu.Items.Add("Баланс", null, (_, _) => Dispatcher.BeginInvoke(new Action(async () => await ApplyPresetAsync("balance", "Выбран профиль «Баланс» из трея"))));
             menu.Items.Add(new WinForms.ToolStripSeparator());
             menu.Items.Add("Открыть CPU Boost Switch", null, (_, _) => Dispatcher.Invoke(ShowWindow));
             menu.Items.Add("Выход", null, (_, _) => Dispatcher.Invoke(ExitApplication));
@@ -326,13 +327,23 @@ public partial class MainWindow : Window
         dot.Fill = selected ? (Brush)Resources["AccentBrush"] : Brushes.Transparent;
     }
 
-    private bool ApplyModes(int ac, int dc, string description, string? preset = null, bool thermalAction = false)
+    private async Task<bool> ApplyModesAsync(int ac, int dc, string description, string? preset = null, bool thermalAction = false)
     {
+        if (_applyBusy)
+        {
+            SetFooter("Подождите, применяются настройки…");
+            return false;
+        }
         if (_scheme is null) { RefreshPowerState(); if (_scheme is null) return false; }
+        _applyBusy = true;
+        SetFooter("Применение настроек…");
         try
         {
-            var scheme = PowerControl.GetActiveScheme();
-            var current = PowerControl.ReadModes(scheme.Guid);
+            var (scheme, current) = await Task.Run(() =>
+            {
+                var s = PowerControl.GetActiveScheme();
+                return (s, PowerControl.ReadModes(s.Guid));
+            });
             _scheme = scheme;
             _modes = current;
             if (!thermalAction && !IsTemperatureAllowed(ac, dc))
@@ -341,20 +352,20 @@ public partial class MainWindow : Window
                 Notify("CPU Boost не включён", "Температура выше установленного предела.", WinForms.ToolTipIcon.Warning);
                 return false;
             }
-            if (current != (ac, dc))
+            if (current != (ac, dc) && !_settings.Backup.ContainsKey(scheme.Guid))
             {
-                if (!_settings.Backup.ContainsKey(scheme.Guid))
+                _settings.Backup[scheme.Guid] = new PowerSnapshot
                 {
-                    _settings.Backup[scheme.Guid] = new PowerSnapshot
-                    {
-                        Name = scheme.Name, Ac = current.Ac, Dc = current.Dc,
-                        SavedAt = DateTime.Now.ToString("O", CultureInfo.InvariantCulture),
-                    };
-                    _store.Save(_settings);
-                }
-                PowerControl.ApplyModes(scheme.Guid, ac, dc);
+                    Name = scheme.Name, Ac = current.Ac, Dc = current.Dc,
+                    SavedAt = DateTime.Now.ToString("O", CultureInfo.InvariantCulture),
+                };
+                _store.Save(_settings);
             }
-            var verified = PowerControl.ReadModes(scheme.Guid);
+            var verified = await Task.Run(() =>
+            {
+                if (current != (ac, dc)) PowerControl.ApplyModes(scheme.Guid, ac, dc);
+                return PowerControl.ReadModes(scheme.Guid);
+            });
             if (verified != (ac, dc)) throw new InvalidOperationException("Повторная проверка не подтвердила выбранные значения.");
             _modes = verified;
             if (preset is not null) _settings.LastPreset = preset;
@@ -373,6 +384,10 @@ public partial class MainWindow : Window
             Notify("Ошибка CPU Boost", error.Message, WinForms.ToolTipIcon.Error);
             return false;
         }
+        finally
+        {
+            _applyBusy = false;
+        }
     }
 
     private bool IsTemperatureAllowed(int ac, int dc)
@@ -383,14 +398,14 @@ public partial class MainWindow : Window
         return temperature is null || temperature.Value < _settings.ThermalLimit;
     }
 
-    private void ApplyPreset(string name, string? description = null)
+    private async Task ApplyPresetAsync(string name, string? description = null)
     {
         if (!Presets.TryGetValue(name, out var preset)) return;
-        ApplyModes(preset.Ac, preset.Dc,
+        await ApplyModesAsync(preset.Ac, preset.Dc,
             description ?? $"Выбран режим «{preset.Name}»", name);
     }
 
-    private void TogglePowerSide(bool acSide)
+    private async Task TogglePowerSideAsync(bool acSide)
     {
         if (_modes is null) { RefreshPowerState(); if (_modes is null) return; }
         var current = _modes.Value;
@@ -398,10 +413,10 @@ public partial class MainWindow : Window
         var dc = acSide ? current.Dc : (current.Dc == 0 ? 2 : 0);
         var side = acSide ? "от сети" : "от батареи";
         var enabled = (acSide ? ac : dc) != 0;
-        ApplyModes(ac, dc, $"CPU Boost {(enabled ? "включён" : "выключен")} {side}");
+        await ApplyModesAsync(ac, dc, $"CPU Boost {(enabled ? "включён" : "выключен")} {side}");
     }
 
-    private void RestoreWindowsSettings()
+    private async Task RestoreWindowsSettingsAsync()
     {
         if (_scheme is null || !_settings.Backup.TryGetValue(_scheme.Guid, out var snapshot))
         {
@@ -412,7 +427,7 @@ public partial class MainWindow : Window
             $"Вернуть исходные значения CPU Boost для схемы «{snapshot.Name}», сохранённые до первого изменения?",
             "Восстановить настройки Windows", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (answer == MessageBoxResult.Yes)
-            ApplyModes(snapshot.Ac, snapshot.Dc, $"Восстановлены исходные настройки схемы «{snapshot.Name}»");
+            await ApplyModesAsync(snapshot.Ac, snapshot.Dc, $"Восстановлены исходные настройки схемы «{snapshot.Name}»");
     }
 
     private async Task RefreshTelemetryAsync()
@@ -433,7 +448,7 @@ public partial class MainWindow : Window
             SetMonitorValue("Температура", telemetry.TemperatureC is { } temperature ? $"{temperature:0} °C" : "Датчик недоступен");
             SetMonitorValue("Источник питания", telemetry.OnAc switch { true => "От сети", false => "От батареи", _ => "Не определяется" });
             SetMonitorValue("Активная схема", _scheme?.Name ?? "Не определяется");
-            CheckAutomation(telemetry);
+            await CheckAutomationAsync(telemetry);
             UpdateTray();
         }
         catch (Exception error)
@@ -450,7 +465,7 @@ public partial class MainWindow : Window
         if (_monitorValues.TryGetValue(key, out var target)) target.Text = value;
     }
 
-    private void CheckAutomation(CpuTelemetry telemetry)
+    private async Task CheckAutomationAsync(CpuTelemetry telemetry)
     {
         if (telemetry.OnAc != _lastPowerSource)
         {
@@ -466,7 +481,7 @@ public partial class MainWindow : Window
 
         if (_settings.ThermalEnabled)
         {
-            if (telemetry.TemperatureC is { } temperature) CheckThermalLimit(temperature);
+            if (telemetry.TemperatureC is { } temperature) await CheckThermalLimitAsync(temperature);
             else if (!_thermalActive) SetFooter("Температурный датчик Windows недоступен", true);
         }
         else if (_thermalActive)
@@ -493,7 +508,7 @@ public partial class MainWindow : Window
         }
         if (gameRunning && _modes is { } modes && modes != (2, 2) && !_thermalActive)
         {
-            ApplyModes(2, 2, "Игровой профиль: включён режим «Максимум»", "max");
+            await ApplyModesAsync(2, 2, "Игровой профиль: включён режим «Максимум»", "max");
         }
         else if (!gameRunning && (_gameWasRunning || _settings.GameOverride is not null))
         {
@@ -508,13 +523,13 @@ public partial class MainWindow : Window
             if (_lastAutoKey != key && _modes != (desired.Ac, desired.Dc))
             {
                 var action = onAc ? "при подключении зарядки" : "при переходе на батарею";
-                if (ApplyModes(desired.Ac, desired.Dc, $"Профиль «{desired.Name}» применён {action}", preset)) _lastAutoKey = key;
+                if (await ApplyModesAsync(desired.Ac, desired.Dc, $"Профиль «{desired.Name}» применён {action}", preset)) _lastAutoKey = key;
             }
             else if (_lastAutoKey != key) _lastAutoKey = key;
         }
     }
 
-    private void CheckThermalLimit(double temperature)
+    private async Task CheckThermalLimitAsync(double temperature)
     {
         if (_scheme is null || _modes is null) RefreshPowerState();
         if (_scheme is null || _modes is null) return;
@@ -529,7 +544,7 @@ public partial class MainWindow : Window
                     SavedAt = DateTime.Now.ToString("O", CultureInfo.InvariantCulture),
                 };
                 _store.Save(_settings);
-                if (ApplyModes(0, 0, $"Boost выключен: температура достигла {temperature:0} °C", thermalAction: true))
+                if (await ApplyModesAsync(0, 0, $"Boost выключен: температура достигла {temperature:0} °C", thermalAction: true))
                 {
                     SetFooter($"Защита: Boost выключен при {temperature:0} °C", true);
                     Notify("CPU Boost автоматически выключен", $"Температура процессора достигла {temperature:0} °C.", WinForms.ToolTipIcon.Warning);
@@ -747,6 +762,8 @@ public partial class MainWindow : Window
         };
         UpdateNavigation(page);
         PageHost.Content = page == "home" ? _homePage : BuildPage(page);
+        PageHost.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+        if (page == "monitoring") _ = RefreshTelemetryAsync();
     }
 
     private void UpdateNavigation(string selected)
@@ -777,7 +794,7 @@ public partial class MainWindow : Window
                     var button = new Button { Style = (Style)FindResource("CardButton"), Padding = new Thickness(18), Margin = new Thickness(0, 0, 0, 10), HorizontalContentAlignment = HorizontalAlignment.Stretch };
                     var row = new DockPanel();
                     var apply = new Button { Style = (Style)FindResource("FlatButton"), Content = "Применить", Tag = key, Margin = new Thickness(12, 0, 0, 0) };
-                    apply.Click += (_, _) => ApplyPreset((string)apply.Tag, $"Применён профиль «{profile.Name}»");
+                    apply.Click += async (_, _) => await ApplyPresetAsync((string)apply.Tag, $"Применён профиль «{profile.Name}»");
                     DockPanel.SetDock(apply, Dock.Right);
                     row.Children.Add(apply);
                     var description = key switch
@@ -803,7 +820,9 @@ public partial class MainWindow : Window
                 AddCard(body, Paragraph("Интерфейс построен на WPF и использует нативные эффекты DWM: Mica и скруглённые углы на совместимых версиях Windows.", 14, false, "MutedBrush"));
                 break;
         }
-        return new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        var sv = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        sv.SetResourceReference(Control.BackgroundProperty, "WindowBrush");
+        return sv;
     }
 
     private void BuildSettingsPage(StackPanel body)
@@ -896,7 +915,7 @@ public partial class MainWindow : Window
 
     private void BuildMonitoringPage(StackPanel body)
     {
-        AddPageHeading(body, "Мониторинг процессора", "Показания Windows обновляются каждые 5 секунд.");
+        AddPageHeading(body, "Мониторинг процессора", "Показания Windows обновляются каждые 0,5 секунды.");
         foreach (var (key, title, note) in new[]
         {
             ("Загрузка процессора", "Загрузка процессора", "На основе времени работы системных потоков Windows"),
@@ -1090,19 +1109,19 @@ public partial class MainWindow : Window
         if (_activePage == "settings") NavigateTo("settings");
     }
 
-    private void BoostToggle_Click(object sender, RoutedEventArgs e)
+    private async void BoostToggle_Click(object sender, RoutedEventArgs e)
     {
         if (_updatingUi || BoostToggle.IsChecked is null) return;
-        ApplyPreset(BoostToggle.IsChecked.Value ? "max" : "eco",
+        await ApplyPresetAsync(BoostToggle.IsChecked.Value ? "max" : "eco",
             BoostToggle.IsChecked.Value ? "CPU Boost включён для сети и батареи" : "CPU Boost выключен для сети и батареи");
     }
 
-    private void EcoPreset_Click(object sender, RoutedEventArgs e) => ApplyPreset("eco");
-    private void BalancePreset_Click(object sender, RoutedEventArgs e) => ApplyPreset("balance");
-    private void MaxPreset_Click(object sender, RoutedEventArgs e) => ApplyPreset("max");
-    private void AcPower_Click(object sender, RoutedEventArgs e) => TogglePowerSide(true);
-    private void DcPower_Click(object sender, RoutedEventArgs e) => TogglePowerSide(false);
-    private void RestoreWindows_Click(object sender, RoutedEventArgs e) => RestoreWindowsSettings();
+    private async void EcoPreset_Click(object sender, RoutedEventArgs e) => await ApplyPresetAsync("eco");
+    private async void BalancePreset_Click(object sender, RoutedEventArgs e) => await ApplyPresetAsync("balance");
+    private async void MaxPreset_Click(object sender, RoutedEventArgs e) => await ApplyPresetAsync("max");
+    private async void AcPower_Click(object sender, RoutedEventArgs e) => await TogglePowerSideAsync(true);
+    private async void DcPower_Click(object sender, RoutedEventArgs e) => await TogglePowerSideAsync(false);
+    private async void RestoreWindows_Click(object sender, RoutedEventArgs e) => await RestoreWindowsSettingsAsync();
     private void ShowHistory_Click(object sender, RoutedEventArgs e) => NavigateTo("history");
 
     private void OpenPowerSettings_Click(object sender, RoutedEventArgs e)

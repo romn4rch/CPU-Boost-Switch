@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows.Media;
@@ -44,7 +44,7 @@ internal sealed class AppSettings
 
     public void AddEvent(string text, string color = "blue")
     {
-        var entry = new HistoryEntry { Time = DateTime.Now.ToString("HH:mm"), Text = text, ColorKey = color };
+        var entry = new HistoryEntry { Time = DateTime.Now.ToString("dd.MM.yyyy HH:mm:ss"), Text = text, ColorKey = color };
         History.Add(entry);
         if (History.Count > 100) History.RemoveAt(0);
         EventItems.Insert(0, entry);

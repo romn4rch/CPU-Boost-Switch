@@ -175,7 +175,7 @@
             <Grid Margin="6,8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="22" />
-                    <ColumnDefinition Width="64" />
+                    <ColumnDefinition Width="150" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <Ellipse Width="10" Height="10" Fill="{Binding Brush}" VerticalAlignment="Center" HorizontalAlignment="Center" />
