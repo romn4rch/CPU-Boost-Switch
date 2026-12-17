@@ -21,6 +21,7 @@ namespace CPUBoostSwitch;
 
 public partial class MainWindow : Window
 {
+    // Названия — исходный текст для локализации; на экран выводятся через PresetName().
     private static readonly IReadOnlyDictionary<string, (string Name, int Ac, int Dc)> Presets =
         new Dictionary<string, (string, int, int)>
         {
@@ -85,6 +86,9 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _settings = _store.Load();
+        // Язык применяем до первого показа окна: тексты из XAML запоминаются как исходные.
+        Loc.SetLanguage(_settings.Language);
+        Loc.TranslateTree(this);
         _thermalActive = _settings.ThermalOverrides.Count > 0;
         var args = Environment.GetCommandLineArgs();
         _startupLaunch = args.Any(arg => arg.Equals("--startup", StringComparison.OrdinalIgnoreCase));
@@ -111,8 +115,9 @@ public partial class MainWindow : Window
 
         if (_store.LoadWarning is { } warning)
         {
-            AddHistory(warning, "yellow");
-            SetFooterWarning(warning);
+            var text = Loc.Msg(warning);
+            AddHistory(text, "yellow");
+            SetFooterWarning(text);
         }
 
         if (StartsHidden) HideToTray();
@@ -126,7 +131,7 @@ public partial class MainWindow : Window
             // Пересоздаём задачу при обычном запуске: так старые задачи (с ограничениями
             // по батарее и 72 часами) автоматически обновятся до новых параметров.
             try { await Task.Run(() => SetStartupTask(true)); }
-            catch (Exception error) { SetFooter("Автозапуск: " + error.Message, true); }
+            catch (Exception error) { SetFooter(L("Автозапуск: {0}", Loc.Msg(error.Message)), true); }
         }
 
         if (_startupLaunch && _settings.ApplyStartup)
@@ -253,20 +258,13 @@ public partial class MainWindow : Window
                 Icon = LoadTrayIcon("off"),
                 Visible = true,
             };
-            var menu = new WinForms.ContextMenuStrip();
-            menu.Items.Add("Включить CPU Boost", null, (_, _) => Dispatcher.BeginInvoke(new Action(async () => await ApplyPresetAsync("max", "Включён из системного трея"))));
-            menu.Items.Add("Выключить CPU Boost", null, (_, _) => Dispatcher.BeginInvoke(new Action(async () => await ApplyPresetAsync("eco", "Выключен из системного трея"))));
-            menu.Items.Add("Баланс", null, (_, _) => Dispatcher.BeginInvoke(new Action(async () => await ApplyPresetAsync("balance", "Выбран профиль «Баланс» из трея"))));
-            menu.Items.Add(new WinForms.ToolStripSeparator());
-            menu.Items.Add("Открыть CPU Boost Switch", null, (_, _) => Dispatcher.Invoke(ShowWindow));
-            menu.Items.Add("Выход", null, (_, _) => Dispatcher.Invoke(ExitApplication));
-            _tray.ContextMenuStrip = menu;
+            BuildTrayMenu();
             _tray.MouseDoubleClick += (_, e) => { if (e.Button == WinForms.MouseButtons.Left) Dispatcher.Invoke(ShowWindow); };
         }
         catch (Exception error)
         {
             _lastError = true;
-            SetFooter("Системный трей недоступен: " + error.Message, true);
+            SetFooter(L("Системный трей недоступен: {0}", Loc.Msg(error.Message)), true);
         }
     }
 
@@ -297,8 +295,15 @@ public partial class MainWindow : Window
             : (_settings.AutoPower || _settings.GameEnabled || _settings.FullscreenAuto || _settings.ThermalEnabled || _settings.ApplyStartup) ? "auto"
             : _modes is { } modes && (modes.Ac != 0 || modes.Dc != 0) ? "on" : "off";
         _tray.Icon = LoadTrayIcon(state);
-        var caption = state switch { "error" => "Ошибка или температурная защита", "auto" => "Автоматический режим", "on" => "CPU Boost включён", _ => "CPU Boost выключен" };
-        _tray.Text = "CPU Boost Switch — " + caption;
+        var caption = state switch
+        {
+            "error" => L("Ошибка или температурная защита"),
+            "auto" => L("Автоматический режим"),
+            "on" => L("CPU Boost включён"),
+            _ => L("CPU Boost выключен"),
+        };
+        var text = "CPU Boost Switch — " + caption;
+        _tray.Text = text.Length > 120 ? text[..120] : text;
     }
 
     private void Notify(string title, string message, WinForms.ToolTipIcon icon = WinForms.ToolTipIcon.Info)
@@ -340,36 +345,39 @@ public partial class MainWindow : Window
             _powerStateError = error.Message;
             _lastError = true;
             UpdatePowerStateUi();
-            SetFooter("Не удалось прочитать CPU Boost: " + error.Message, true);
+            SetFooter(L("Не удалось прочитать CPU Boost: {0}", Loc.Msg(error.Message)), true);
         }
     }
+
+    private string SchemeDisplayName => _scheme is null ? L("Не определяется") : Loc.Msg(_scheme.Name);
 
     /// <summary>Перерисовывает карточку состояния по уже известным данным.</summary>
     private void UpdatePowerStateUi()
     {
         if (_powerStateError is not null)
         {
-            SchemeValue.Text = "Не удалось определить";
-            BoostStateText.Text = "Состояние недоступно";
+            SchemeValue.Text = L("Не удалось определить");
+            BoostStateText.Text = L("Состояние недоступно");
             BoostStateText.Foreground = (Brush)Resources["BadBrush"];
-            BoostStateDescription.Text = _powerStateError;
+            BoostStateDescription.Text = Loc.Msg(_powerStateError);
             return;
         }
         if (_scheme is null || _modes is null) return;
 
-        SchemeValue.Text = _scheme.Name;
+        SchemeValue.Text = SchemeDisplayName;
         var (ac, dc) = _modes.Value;
-        var state = ac == 0 && dc == 0 ? "Выключен" : ac != 0 && dc != 0 ? "Включён" : "Частично включён";
-        BoostStateText.Text = "CPU Boost " + state.ToLowerInvariant();
+        BoostStateText.Text = ac == 0 && dc == 0 ? L("CPU Boost выключен")
+            : ac != 0 && dc != 0 ? L("CPU Boost включён")
+            : L("CPU Boost частично включён");
         BoostStateText.Foreground = (Brush)Resources[ac == 0 && dc == 0 ? "MutedBrush" : ac != 0 && dc != 0 ? "GoodBrush" : "WarnBrush"];
         // Точное значение PERFBOOSTMODE в скобках: 0 — выкл., 1 — вкл., 2 — агрессивный и т. д.
-        BoostStateDescription.Text = $"От сети: {ModeDescription(ac)} ({ac})   ·   От батареи: {ModeDescription(dc)} ({dc})";
+        BoostStateDescription.Text = L("От сети: {0} ({1})   ·   От батареи: {2} ({3})", ModeDescription(ac), ac, ModeDescription(dc), dc);
         _updatingUi = true;
         try
         {
             BoostToggle.IsChecked = ac != 0 || dc != 0;
-            AcPowerText.Text = $"CPU Boost: {(ac == 0 ? "Выключен" : "Включён")}";
-            DcPowerText.Text = $"CPU Boost: {(dc == 0 ? "Выключен" : "Включён")}";
+            AcPowerText.Text = ac == 0 ? L("CPU Boost: выключен") : L("CPU Boost: включён");
+            DcPowerText.Text = dc == 0 ? L("CPU Boost: выключен") : L("CPU Boost: включён");
             AcPowerText.Foreground = (Brush)Resources[ac == 0 ? "BadBrush" : "GoodBrush"];
             DcPowerText.Foreground = (Brush)Resources[dc == 0 ? "BadBrush" : "GoodBrush"];
             SelectPreset(_modes.Value);
@@ -381,8 +389,12 @@ public partial class MainWindow : Window
 
     private static string ModeDescription(int mode) => mode switch
     {
-        0 => "Выключен", 1 => "Включён", 2 => "Агрессивный", 3 => "Эффективный",
-        4 => "Эффективный агрессивный", _ => $"Режим {mode}",
+        0 => L("Выключен"),
+        1 => L("Включён"),
+        2 => L("Агрессивный"),
+        3 => L("Эффективный"),
+        4 => L("Эффективный агрессивный"),
+        _ => L("Режим {0}", mode),
     };
 
     private void SelectPreset((int Ac, int Dc) modes)
@@ -410,11 +422,11 @@ public partial class MainWindow : Window
     {
         if (_applyBusy)
         {
-            SetFooter("Подождите, применяются настройки…");
+            SetFooter(L("Подождите, применяются настройки…"));
             return false;
         }
         _applyBusy = true;
-        SetFooter("Применение настроек…");
+        SetFooter(L("Применение настроек…"));
         try
         {
             var (scheme, current, currentExtras) = await Task.Run(() =>
@@ -427,8 +439,8 @@ public partial class MainWindow : Window
             _extras = currentExtras;
             if (!thermalAction && !IsTemperatureAllowed(ac, dc))
             {
-                SetFooter("Boost не включён: проверьте температуру процессора.", true);
-                if (!quiet) Notify("CPU Boost не включён", "Температура выше установленного предела.", WinForms.ToolTipIcon.Warning);
+                SetFooter(L("Boost не включён: проверьте температуру процессора."), true);
+                if (!quiet) Notify(L("CPU Boost не включён"), L("Температура выше установленного предела."), WinForms.ToolTipIcon.Warning);
                 return false;
             }
 
@@ -460,7 +472,7 @@ public partial class MainWindow : Window
                 var extrasWarning = writeExtras ? PowerControl.WriteExtras(scheme.Guid, extras!) : null;
                 return (PowerControl.ReadModes(scheme.Guid), extrasWarning, PowerControl.ReadExtras(scheme.Guid));
             });
-            if (verified != (ac, dc)) throw new InvalidOperationException("Повторная проверка не подтвердила выбранные значения.");
+            if (verified != (ac, dc)) throw new InvalidOperationException(L("Повторная проверка не подтвердила выбранные значения."));
             _modes = verified;
             _extras = newExtras;
             _powerStateError = null;
@@ -468,15 +480,16 @@ public partial class MainWindow : Window
             _store.Save(_settings);
             AddHistory(description, "green");
             ReportExtrasWarning(warning);
-            SetFooter("Настройки успешно применены");
+            SetFooter(L("Настройки успешно применены"));
             UpdatePowerStateUi();
             if (!quiet) Notify("CPU Boost Switch", description);
             return true;
         }
         catch (Exception error)
         {
-            SetFooter("Изменение не подтверждено: " + error.Message, true);
-            if (!quiet) Notify("Ошибка CPU Boost", error.Message, WinForms.ToolTipIcon.Error);
+            var message = Loc.Msg(error.Message);
+            SetFooter(L("Изменение не подтверждено: {0}", message), true);
+            if (!quiet) Notify(L("Ошибка CPU Boost"), message, WinForms.ToolTipIcon.Error);
             await RefreshPowerStateAsync();
             _lastError = true;
             UpdateTray();
@@ -500,7 +513,7 @@ public partial class MainWindow : Window
     {
         if (!Presets.TryGetValue(name, out var preset)) return false;
         var applied = await ApplyModesAsync(preset.Ac, preset.Dc,
-            description ?? $"Выбран режим «{preset.Name}»", name, quiet: quiet, extras: PresetExtras(name));
+            description ?? L("Выбран режим «{0}»", PresetName(name)), name, quiet: quiet, extras: PresetExtras(name));
         if (applied && name != "eco" && _settings.LastBoostPreset != name)
         {
             // Запоминаем для «Boost вкл/выкл»: повторное нажатие вернёт именно этот режим.
@@ -516,33 +529,47 @@ public partial class MainWindow : Window
         var current = _modes.Value;
         var ac = acSide ? (current.Ac == 0 ? 2 : 0) : current.Ac;
         var dc = acSide ? current.Dc : (current.Dc == 0 ? 2 : 0);
-        var side = acSide ? "от сети" : "от батареи";
         var enabled = (acSide ? ac : dc) != 0;
-        await ApplyModesAsync(ac, dc, $"CPU Boost {(enabled ? "включён" : "выключен")} {side}");
+        var description = (acSide, enabled) switch
+        {
+            (true, true) => L("CPU Boost включён от сети"),
+            (true, false) => L("CPU Boost выключен от сети"),
+            (false, true) => L("CPU Boost включён от батареи"),
+            _ => L("CPU Boost выключен от батареи"),
+        };
+        await ApplyModesAsync(ac, dc, description);
     }
 
     private async Task RestoreWindowsSettingsAsync()
     {
         if (_scheme is null || !_settings.Backup.TryGetValue(_scheme.Guid, out var snapshot))
         {
-            MessageBox.Show(this, "Для текущей схемы ещё нет сохранённых исходных значений.", "Нет резервной копии", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(this, L("Для текущей схемы ещё нет сохранённых исходных значений."), L("Нет резервной копии"), MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
+        var name = Loc.Msg(snapshot.Name);
         var answer = MessageBox.Show(this,
-            $"Вернуть исходные значения для схемы «{snapshot.Name}», сохранённые до первого изменения?\n\n" +
-            "Восстанавливаются режим CPU Boost, а также максимальное состояние процессора и политика охлаждения, если они менялись.",
-            "Восстановить настройки Windows", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            L("Вернуть исходные значения для схемы «{0}», сохранённые до первого изменения?", name) + "\n\n" +
+            L("Восстанавливаются режим CPU Boost, а также максимальное состояние процессора и политика охлаждения, если они менялись."),
+            L("Восстановить настройки Windows"), MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (answer == MessageBoxResult.Yes)
-            await ApplyModesAsync(snapshot.Ac, snapshot.Dc, $"Восстановлены исходные настройки схемы «{snapshot.Name}»", extras: snapshot.Extras);
+            await ApplyModesAsync(snapshot.Ac, snapshot.Dc, L("Восстановлены исходные настройки схемы «{0}»", name), extras: snapshot.Extras);
     }
 
     // ---------- Мониторинг и автоматизация ----------
 
     private static string SensorLabel(string? source) => source switch
     {
-        null => "Нет данных",
-        "ACPI" => "ACPI (приблизительно)",
+        null => L("Нет данных"),
+        "ACPI" => L("ACPI (приблизительно)"),
         _ => "LibreHardwareMonitor · " + source,
+    };
+
+    private static string PowerSourceText(bool? onAc, string unknown) => onAc switch
+    {
+        true => L("От сети"),
+        false => L("От батареи"),
+        _ => unknown,
     };
 
     private async Task RefreshTelemetryAsync()
@@ -553,24 +580,32 @@ public partial class MainWindow : Window
         {
             var telemetry = await TelemetryService.ReadAsync();
             _lastTelemetry = telemetry;
-            LoadValue.Text = telemetry.Load is { } load ? $"{load:0}%" : "—";
-            LoadBar.Value = telemetry.Load ?? 0;
-            FrequencyValue.Text = telemetry.FrequencyMhz is { } mhz ? $"{mhz / 1000d:0.0#} ГГц".Replace('.', ',') : "—";
-            TemperatureValue.Text = telemetry.TemperatureC is { } temp ? $"{temp:0} °C" : "Недоступна";
-            PowerValue.Text = telemetry.OnAc switch { true => "От сети", false => "От батареи", _ => "—" };
-            SetMonitorValue("Загрузка процессора", telemetry.Load is { } loadValue ? $"{loadValue:0}%" : "—");
-            SetMonitorValue("Датчик температуры", SensorLabel(telemetry.TemperatureSource));
-            SetMonitorValue("Источник питания", telemetry.OnAc switch { true => "От сети", false => "От батареи", _ => "Не определяется" });
-            SetMonitorValue("Активная схема", _scheme?.Name ?? "Не определяется");
+            ShowTelemetry(telemetry);
             RecordTelemetry(telemetry);
             await CheckAutomationAsync(telemetry);
             UpdateTray();
         }
         catch (Exception error)
         {
-            SetFooter("Мониторинг: " + error.Message, true);
+            SetFooter(L("Мониторинг: {0}", Loc.Msg(error.Message)), true);
         }
         finally { _telemetryBusy = false; }
+    }
+
+    /// <summary>Выводит показания на главную страницу и в карточки мониторинга.</summary>
+    private void ShowTelemetry(CpuTelemetry telemetry)
+    {
+        LoadValue.Text = telemetry.Load is { } load ? $"{load:0}%" : "—";
+        LoadBar.Value = telemetry.Load ?? 0;
+        FrequencyValue.Text = telemetry.FrequencyMhz is { } mhz
+            ? (mhz / 1000d).ToString("0.0#", CultureInfo.CurrentCulture) + " " + L("ГГц")
+            : "—";
+        TemperatureValue.Text = telemetry.TemperatureC is { } temp ? $"{temp:0} °C" : L("Недоступна");
+        PowerValue.Text = PowerSourceText(telemetry.OnAc, "—");
+        SetMonitorValue("Загрузка процессора", telemetry.Load is { } loadValue ? $"{loadValue:0}%" : "—");
+        SetMonitorValue("Датчик температуры", SensorLabel(telemetry.TemperatureSource));
+        SetMonitorValue("Источник питания", PowerSourceText(telemetry.OnAc, L("Не определяется")));
+        SetMonitorValue("Активная схема", SchemeDisplayName);
     }
 
     private void SetMonitorValue(string key, string value)
@@ -584,9 +619,9 @@ public partial class MainWindow : Window
         {
             if (_lastPowerSource is not null && telemetry.OnAc is not null)
             {
-                var message = telemetry.OnAc.Value ? "Подключено зарядное устройство" : "Отключено зарядное устройство";
+                var message = telemetry.OnAc.Value ? L("Подключено зарядное устройство") : L("Отключено зарядное устройство");
                 AddHistory(message, "blue");
-                Notify("Источник питания изменён", message);
+                Notify(L("Источник питания изменён"), message);
             }
             _lastPowerSource = telemetry.OnAc;
             _lastAutoKey = null;
@@ -603,7 +638,7 @@ public partial class MainWindow : Window
             {
                 // Отсутствие датчика — не ошибка приложения: предупреждаем один раз и не красим трей.
                 _thermalSensorWarned = true;
-                SetFooterWarning("Температурная защита не работает: датчик температуры недоступен");
+                SetFooterWarning(L("Температурная защита не работает: датчик температуры недоступен"));
             }
         }
         else if (_thermalActive && DateTime.UtcNow >= _nextThermalRestoreAttempt)
@@ -621,8 +656,10 @@ public partial class MainWindow : Window
             var desired = Presets[preset];
             if (_lastAutoKey != key && _modes != (desired.Ac, desired.Dc))
             {
-                var action = onAc ? "при подключении зарядки" : "при переходе на батарею";
-                if (await ApplyModesAsync(desired.Ac, desired.Dc, $"Профиль «{desired.Name}» применён {action}", preset, extras: PresetExtras(preset)))
+                var description = onAc
+                    ? L("Профиль «{0}» применён при подключении зарядки", PresetName(preset))
+                    : L("Профиль «{0}» применён при переходе на батарею", PresetName(preset));
+                if (await ApplyModesAsync(desired.Ac, desired.Dc, description, preset, extras: PresetExtras(preset)))
                     _lastAutoKey = key;
             }
             else if (_lastAutoKey != key) _lastAutoKey = key;
@@ -645,11 +682,11 @@ public partial class MainWindow : Window
                     SavedAt = DateTime.Now.ToString("O", CultureInfo.InvariantCulture),
                 };
                 _store.Save(_settings);
-                if (await ApplyModesAsync(0, 0, $"Boost выключен: температура достигла {temperature:0} °C", thermalAction: true))
+                if (await ApplyModesAsync(0, 0, L("Boost выключен: температура достигла {0:0} °C", temperature), thermalAction: true))
                 {
-                    SetFooter($"Защита: Boost выключен при {temperature:0} °C, вернётся при {FormatLimit(_settings.ThermalRestore)} °C", true);
-                    Notify("CPU Boost автоматически выключен",
-                        $"Температура процессора достигла {temperature:0} °C. Boost вернётся после остывания до {FormatLimit(_settings.ThermalRestore)} °C.",
+                    SetFooter(L("Защита: Boost выключен при {0:0} °C, вернётся при {1} °C", temperature, FormatLimit(_settings.ThermalRestore)), true);
+                    Notify(L("CPU Boost автоматически выключен"),
+                        L("Температура процессора достигла {0:0} °C. Boost вернётся после остывания до {1} °C.", temperature, FormatLimit(_settings.ThermalRestore)),
                         WinForms.ToolTipIcon.Warning);
                 }
                 else
@@ -682,12 +719,12 @@ public partial class MainWindow : Window
                         PowerControl.ApplyModes(schemeGuid, snapshot.Ac, snapshot.Dc);
                 });
                 _settings.ThermalOverrides.Remove(schemeGuid);
-                AddHistory($"Температура снизилась: восстановлен CPU Boost ({snapshot.Name})", "green");
+                AddHistory(L("Температура снизилась: восстановлен CPU Boost ({0})", Loc.Msg(snapshot.Name)), "green");
             }
             catch (Exception error)
             {
                 failed = true;
-                SetFooter("Не удалось восстановить режим после охлаждения: " + error.Message, true);
+                SetFooter(L("Не удалось восстановить режим после охлаждения: {0}", Loc.Msg(error.Message)), true);
             }
         }
         _nextThermalRestoreAttempt = failed ? DateTime.UtcNow + RetryDelay : DateTime.MinValue;
@@ -747,8 +784,8 @@ public partial class MainWindow : Window
                 {
                     _settings.LastPreset = presetKey;
                     _settings.AddEvent(tooHot
-                            ? "При входе в Windows Boost выключен: температура выше порога"
-                            : $"При входе в Windows применён профиль «{preset.Name}»",
+                            ? L("При входе в Windows Boost выключен: температура выше порога")
+                            : L("При входе в Windows применён профиль «{0}»", PresetName(presetKey)),
                         tooHot ? "yellow" : "green");
                 }
             }
@@ -758,7 +795,7 @@ public partial class MainWindow : Window
         }
         catch (Exception error)
         {
-            SetFooter("Профиль при входе не применён: " + error.Message, true);
+            SetFooter(L("Профиль при входе не применён: {0}", Loc.Msg(error.Message)), true);
         }
     }
 
@@ -778,8 +815,8 @@ public partial class MainWindow : Window
             _store.Save(_settings);
             if (info is null) return;
             _pendingUpdate = info;
-            AddHistory($"Доступна новая версия {info.Version}", "blue");
-            Notify("Доступно обновление", $"CPU Boost Switch {info.Version}. Откройте «О программе», чтобы обновиться.");
+            AddHistory(L("Доступна новая версия {0}", info.Version), "blue");
+            Notify(L("Доступно обновление"), L("CPU Boost Switch {0}. Откройте «О программе», чтобы обновиться.", info.Version));
             if (_activePage == "about") NavigateTo("about");
         }
         catch (Exception error)
@@ -789,13 +826,13 @@ public partial class MainWindow : Window
     }
 
     private static string CopyKindText() => UpdateService.IsInstalledCopy()
-        ? "Установленная копия: обновление через установщик."
-        : "Портативная копия: exe будет заменён новой версией.";
+        ? L("Установленная копия: обновление через установщик.")
+        : L("Портативная копия: exe будет заменён новой версией.");
 
     private async Task CheckForUpdatesAsync(TextBlock status, Button check, Button apply)
     {
         check.IsEnabled = false;
-        status.Text = "Проверка обновлений…";
+        status.Text = L("Проверка обновлений…");
         try
         {
             var info = await UpdateService.CheckAsync();
@@ -804,19 +841,19 @@ public partial class MainWindow : Window
             _pendingUpdate = info;
             if (info is null)
             {
-                status.Text = $"Установлена последняя версия ({AppVersion}).";
+                status.Text = L("Установлена последняя версия ({0}).", AppVersion);
                 apply.Visibility = Visibility.Collapsed;
             }
             else
             {
-                status.Text = $"Доступна версия {info.Version}. {CopyKindText()}";
-                apply.Content = $"Обновить до {info.Version}";
+                status.Text = L("Доступна версия {0}.", info.Version) + " " + CopyKindText();
+                apply.Content = L("Обновить до {0}", info.Version);
                 apply.Visibility = Visibility.Visible;
             }
         }
         catch (Exception error)
         {
-            status.Text = "Не удалось проверить обновления: " + error.Message;
+            status.Text = L("Не удалось проверить обновления: {0}", Loc.Msg(error.Message));
         }
         finally { check.IsEnabled = true; }
     }
@@ -826,29 +863,30 @@ public partial class MainWindow : Window
         if (_pendingUpdate is not { } info || _updateBusy) return;
         var installed = UpdateService.IsInstalledCopy();
         var answer = MessageBox.Show(this,
-            $"Скачать и установить CPU Boost Switch {info.Version}?\n\n" +
+            L("Скачать и установить CPU Boost Switch {0}?", info.Version) + "\n\n" +
             (installed
-                ? "Программа закроется, обновится через установщик и запустится снова."
-                : "Портативный exe будет заменён новой версией, после чего программа перезапустится."),
-            "Обновление", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                ? L("Программа закроется, обновится через установщик и запустится снова.")
+                : L("Портативный exe будет заменён новой версией, после чего программа перезапустится.")),
+            L("Обновление"), MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (answer != MessageBoxResult.Yes) return;
 
         _updateBusy = true;
         apply.IsEnabled = false;
-        status.Text = "Загрузка обновления…";
+        status.Text = L("Загрузка обновления…");
         try
         {
             var file = await UpdateService.DownloadVerifiedAsync(info, installed);
-            status.Text = "Контрольная сумма SHA-256 совпала. Установка…";
-            AddHistory($"Обновление до {info.Version}: файл загружен и проверен (SHA-256)", "green");
+            status.Text = L("Контрольная сумма SHA-256 совпала. Установка…");
+            AddHistory(L("Обновление до {0}: файл загружен и проверен (SHA-256)", info.Version), "green");
             UpdateService.ScheduleApply(file, installed);
             ExitApplication();
         }
         catch (Exception error)
         {
-            status.Text = "Обновление не выполнено: " + error.Message;
-            AddHistory("Обновление не выполнено: " + error.Message, "red");
-            if (MessageBox.Show(this, "Открыть страницу релиза, чтобы скачать обновление вручную?", "Обновление",
+            var message = Loc.Msg(error.Message);
+            status.Text = L("Обновление не выполнено: {0}", message);
+            AddHistory(L("Обновление не выполнено: {0}", message), "red");
+            if (MessageBox.Show(this, L("Открыть страницу релиза, чтобы скачать обновление вручную?"), L("Обновление"),
                     MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
                 UpdateService.OpenReleasePage(info);
         }
@@ -906,7 +944,7 @@ public partial class MainWindow : Window
         }
 
         var exe = Environment.ProcessPath
-            ?? throw new InvalidOperationException("Не удалось определить путь к приложению.");
+            ?? throw new InvalidOperationException(L("Не удалось определить путь к приложению."));
         var xmlPath = Path.Combine(Path.GetTempPath(), $"CPUBoostSwitch_task_{Guid.NewGuid():N}.xml");
         File.WriteAllText(xmlPath, BuildStartupTaskXml(exe, WindowsIdentity.GetCurrent().Name), Encoding.Unicode);
         try
@@ -926,7 +964,7 @@ public partial class MainWindow : Window
         return $@"<?xml version=""1.0"" encoding=""UTF-16""?>
 <Task version=""1.2"" xmlns=""{TaskSchemaNamespace}"">
   <RegistrationInfo>
-    <Description>CPU Boost Switch: применение профиля CPU Boost при входе в Windows.</Description>
+    <Description>CPU Boost Switch: applies the CPU Boost profile at sign-in.</Description>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>
@@ -986,7 +1024,7 @@ public partial class MainWindow : Window
         if (!process.WaitForExit(15000))
         {
             try { process.Kill(true); } catch { }
-            if (throwOnError) throw new TimeoutException("Планировщик заданий не ответил вовремя.");
+            if (throwOnError) throw new TimeoutException(L("Планировщик заданий не ответил вовремя."));
             return;
         }
         process.WaitForExit();
@@ -1006,11 +1044,7 @@ public partial class MainWindow : Window
     private void NavigateTo(string page)
     {
         _activePage = page;
-        PageTitle.Text = page switch
-        {
-            "home" => "Главная", "profiles" => "Профили", "settings" => "Настройки",
-            "monitoring" => "Мониторинг", "history" => "Журнал", _ => "О программе",
-        };
+        PageTitle.Text = PageTitleFor(page);
         UpdateNavigation(page);
         if (page != "settings") _gameListPanel = null;
         ReleaseMonitoringPage();
@@ -1041,23 +1075,23 @@ public partial class MainWindow : Window
         switch (page)
         {
             case "profiles":
-                AddPageHeading(body, "Готовые режимы", "Выберите, как процессор будет работать от сети и батареи.");
+                AddPageHeading(body, L("Готовые режимы"), L("Выберите, как процессор будет работать от сети и батареи."));
                 foreach (var key in new[] { "eco", "balance", "max" })
                 {
-                    var profile = Presets[key];
+                    var name = PresetName(key);
                     var button = new Button { Style = (Style)FindResource("CardButton"), Padding = new Thickness(18), Margin = new Thickness(0, 0, 0, 10), HorizontalContentAlignment = HorizontalAlignment.Stretch };
                     var row = new DockPanel();
-                    var apply = new Button { Style = (Style)FindResource("FlatButton"), Content = "Применить", Tag = key, Margin = new Thickness(12, 0, 0, 0) };
-                    apply.Click += async (_, _) => await ApplyPresetAsync((string)apply.Tag, $"Применён профиль «{profile.Name}»");
+                    var apply = new Button { Style = (Style)FindResource("FlatButton"), Content = L("Применить"), Tag = key, Margin = new Thickness(12, 0, 0, 0) };
+                    apply.Click += async (_, _) => await ApplyPresetAsync((string)apply.Tag, L("Применён профиль «{0}»", name));
                     DockPanel.SetDock(apply, Dock.Right);
                     row.Children.Add(apply);
                     var description = key switch
                     {
-                        "eco" => "Boost выключен от сети и батареи.",
-                        "balance" => "Boost включён при работе от сети и выключен от батареи.",
-                        _ => "Boost включён для обоих источников питания.",
+                        "eco" => L("Boost выключен от сети и батареи."),
+                        "balance" => L("Boost включён при работе от сети и выключен от батареи."),
+                        _ => L("Boost включён для обоих источников питания."),
                     } + HotkeyHint(key);
-                    row.Children.Add(Paragraph(profile.Name, 18, true, "TextBrush"));
+                    row.Children.Add(Paragraph(name, 18, true, "TextBrush"));
                     var cardContent = new StackPanel();
                     cardContent.Children.Add(row);
                     cardContent.Children.Add(Paragraph(description, 14, false, "MutedBrush", new Thickness(0, 8, 0, 0)));
@@ -1077,20 +1111,20 @@ public partial class MainWindow : Window
 
     private void BuildAboutPage(StackPanel body)
     {
-        AddPageHeading(body, "CPU Boost Switch", "Настройка режима усиления процессора Windows.");
-        AddCard(body, Paragraph($"Версия {AppVersion} · WPF · Windows 11 / Windows 10", 16, true, "TextBrush"));
+        AddPageHeading(body, "CPU Boost Switch", L("Настройка режима усиления процессора Windows."));
+        AddCard(body, Paragraph(L("Версия {0} · WPF · Windows 11 / Windows 10", AppVersion), 16, true, "TextBrush"));
 
-        var updateCard = CardPanel(body, "ОБНОВЛЕНИЯ");
+        var updateCard = CardPanel(body, L("ОБНОВЛЕНИЯ"));
         var status = Paragraph(_pendingUpdate is { } pending
-                ? $"Доступна версия {pending.Version}. {CopyKindText()}"
-                : "Новые версии загружаются из GitHub Releases и проверяются по SHA-256.",
+                ? L("Доступна версия {0}.", pending.Version) + " " + CopyKindText()
+                : L("Новые версии загружаются из GitHub Releases и проверяются по SHA-256."),
             14, false, "MutedBrush", new Thickness(0, 0, 0, 10));
         updateCard.Children.Add(status);
         var buttons = new WrapPanel();
-        var check = new Button { Content = "Проверить обновления", Style = (Style)FindResource("FlatButton"), Margin = new Thickness(0, 0, 8, 0) };
+        var check = new Button { Content = L("Проверить обновления"), Style = (Style)FindResource("FlatButton"), Margin = new Thickness(0, 0, 8, 0) };
         var apply = new Button
         {
-            Content = _pendingUpdate is { } next ? $"Обновить до {next.Version}" : "Обновить",
+            Content = _pendingUpdate is { } next ? L("Обновить до {0}", next.Version) : L("Обновить"),
             Style = (Style)FindResource("FlatButton"),
             Visibility = _pendingUpdate is null ? Visibility.Collapsed : Visibility.Visible,
         };
@@ -1099,7 +1133,7 @@ public partial class MainWindow : Window
         buttons.Children.Add(check);
         buttons.Children.Add(apply);
         updateCard.Children.Add(buttons);
-        var auto = MakeCheckBox("Проверять обновления при запуске (не чаще раза в 12 часов)", _settings.CheckUpdates);
+        var auto = MakeCheckBox(L("Проверять обновления при запуске (не чаще раза в 12 часов)"), _settings.CheckUpdates);
         auto.Margin = new Thickness(0, 10, 0, 0);
         auto.Checked += (_, _) => { _settings.CheckUpdates = true; _store.Save(_settings); };
         auto.Unchecked += (_, _) => { _settings.CheckUpdates = false; _store.Save(_settings); };
@@ -1107,20 +1141,20 @@ public partial class MainWindow : Window
 
         BuildDiagnosticsCard(body);
 
-        AddCard(body, Paragraph("Интерфейс построен на WPF. На Windows 11 окно получает скруглённые углы, а в тёмной теме — тёмный заголовок.", 14, false, "MutedBrush"));
+        AddCard(body, Paragraph(L("Интерфейс построен на WPF. На Windows 11 окно получает скруглённые углы, а в тёмной теме — тёмный заголовок."), 14, false, "MutedBrush"));
     }
 
     private void BuildSettingsPage(StackPanel body)
     {
-        AddPageHeading(body, "Автоматизация и запуск", "Настройте поведение приложения под свой компьютер.");
+        AddPageHeading(body, L("Автоматизация и запуск"), L("Настройте поведение приложения под свой компьютер."));
 
-        var powerCard = CardPanel(body, "ПРОФИЛЬ ПИТАНИЯ");
-        var autoPower = MakeCheckBox("Автоматически менять профиль при подключении и отключении зарядки", _settings.AutoPower);
-        autoPower.Checked += (_, _) => { _settings.AutoPower = true; _lastAutoKey = null; SaveAndLog("Автоматический профиль по источнику питания включён"); };
-        autoPower.Unchecked += (_, _) => { _settings.AutoPower = false; _lastAutoKey = null; SaveAndLog("Автоматический профиль по источнику питания выключен"); };
+        var powerCard = CardPanel(body, L("ПРОФИЛЬ ПИТАНИЯ"));
+        var autoPower = MakeCheckBox(L("Автоматически менять профиль при подключении и отключении зарядки"), _settings.AutoPower);
+        autoPower.Checked += (_, _) => { _settings.AutoPower = true; _lastAutoKey = null; SaveAndLog(L("Автоматический профиль по источнику питания включён")); };
+        autoPower.Unchecked += (_, _) => { _settings.AutoPower = false; _lastAutoKey = null; SaveAndLog(L("Автоматический профиль по источнику питания выключен")); };
         powerCard.Children.Add(autoPower);
-        powerCard.Children.Add(ProfileSelector("При подключении зарядки", _settings.AutoAcProfile, value => { _settings.AutoAcProfile = value; _lastAutoKey = null; SaveAndLog("Обновлён профиль при подключении зарядки"); }));
-        powerCard.Children.Add(ProfileSelector("При работе от батареи", _settings.AutoDcProfile, value => { _settings.AutoDcProfile = value; _lastAutoKey = null; SaveAndLog("Обновлён профиль при работе от батареи"); }));
+        powerCard.Children.Add(ProfileSelector(L("При подключении зарядки"), _settings.AutoAcProfile, value => { _settings.AutoAcProfile = value; _lastAutoKey = null; SaveAndLog(L("Обновлён профиль при подключении зарядки")); }));
+        powerCard.Children.Add(ProfileSelector(L("При работе от батареи"), _settings.AutoDcProfile, value => { _settings.AutoDcProfile = value; _lastAutoKey = null; SaveAndLog(L("Обновлён профиль при работе от батареи")); }));
 
         BuildAdvancedPowerCard(body);
         BuildGameCard(body);
@@ -1129,83 +1163,68 @@ public partial class MainWindow : Window
         BuildThermalCard(body);
         BuildSensorCard(body);
 
-        var startCard = CardPanel(body, "ЗАПУСК И УВЕДОМЛЕНИЯ");
-        var startup = MakeCheckBox("Запускать вместе с Windows и применять профиль (без запроса UAC)", _settings.ApplyStartup);
+        var startCard = CardPanel(body, L("ЗАПУСК И УВЕДОМЛЕНИЯ"));
+        var startup = MakeCheckBox(L("Запускать вместе с Windows и применять профиль (без запроса UAC)"), _settings.ApplyStartup);
         startup.Checked += async (_, _) => await ChangeStartupAsync(true, startup);
         startup.Unchecked += async (_, _) => await ChangeStartupAsync(false, startup);
         startCard.Children.Add(startup);
-        var startMin = MakeCheckBox("Запускать свёрнутым в системный трей", _settings.StartMinimized);
+        var startMin = MakeCheckBox(L("Запускать свёрнутым в системный трей"), _settings.StartMinimized);
         startMin.Checked += (_, _) => { _settings.StartMinimized = true; _store.Save(_settings); };
         startMin.Unchecked += (_, _) => { _settings.StartMinimized = false; _store.Save(_settings); };
         startCard.Children.Add(startMin);
-        var minToTray = MakeCheckBox("Сворачивать в трей при закрытии окна", _settings.MinimizeToTray);
+        var minToTray = MakeCheckBox(L("Сворачивать в трей при закрытии окна"), _settings.MinimizeToTray);
         minToTray.Checked += (_, _) => { _settings.MinimizeToTray = true; _store.Save(_settings); };
         minToTray.Unchecked += (_, _) => { _settings.MinimizeToTray = false; _store.Save(_settings); };
         startCard.Children.Add(minToTray);
-        var notifications = MakeCheckBox("Показывать системные уведомления", _settings.Notifications);
+        var notifications = MakeCheckBox(L("Показывать системные уведомления"), _settings.Notifications);
         notifications.Checked += (_, _) => { _settings.Notifications = true; _store.Save(_settings); };
         notifications.Unchecked += (_, _) => { _settings.Notifications = false; _store.Save(_settings); };
         startCard.Children.Add(notifications);
 
-        var appearanceCard = CardPanel(body, "ВНЕШНИЙ ВИД");
-        var accentChoice = MakeCheckBox("Использовать системный акцент Windows", _settings.UseWindowsAccent);
+        var appearanceCard = CardPanel(body, L("ЯЗЫК И ВНЕШНИЙ ВИД"));
+        BuildLanguageRow(appearanceCard);
+        var themes = new[] { ("light", L("Светлая")), ("dark", L("Тёмная")), ("system", L("Как в Windows")) };
+        appearanceCard.Children.Add(ChoiceRow(L("Цветовая тема"), themes, _settings.ThemeMode, mode =>
+        {
+            _settings.ThemeMode = mode;
+            _store.Save(_settings);
+            ApplyTheme();
+        }, 220));
+        var accentChoice = MakeCheckBox(L("Использовать системный акцент Windows"), _settings.UseWindowsAccent);
+        accentChoice.Margin = new Thickness(0, 12, 0, 0);
         accentChoice.Checked += (_, _) => { _settings.UseWindowsAccent = true; _store.Save(_settings); ApplyTheme(); };
         accentChoice.Unchecked += (_, _) => { _settings.UseWindowsAccent = false; _store.Save(_settings); ApplyTheme(); };
         appearanceCard.Children.Add(accentChoice);
-        appearanceCard.Children.Add(Paragraph("Цветовая тема", 14, false, "MutedBrush"));
-        var themeChoice = new ComboBox { Width = 220, Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
-        themeChoice.Items.Add(new ComboBoxItem { Content = "Светлая", Tag = "light" });
-        themeChoice.Items.Add(new ComboBoxItem { Content = "Тёмная", Tag = "dark" });
-        themeChoice.Items.Add(new ComboBoxItem { Content = "Как в Windows", Tag = "system" });
-        themeChoice.SelectedIndex = _settings.ThemeMode switch { "dark" => 1, "system" => 2, _ => 0 };
-        themeChoice.SelectionChanged += (_, _) =>
-        {
-            if (themeChoice.SelectedItem is ComboBoxItem item && item.Tag is string mode)
-            {
-                _settings.ThemeMode = mode;
-                _store.Save(_settings);
-                ApplyTheme();
-            }
-        };
-        appearanceCard.Children.Add(themeChoice);
 
         BuildBackupCard(body);
 
-        var powerSettings = new Button { Content = "Открыть параметры питания Windows", Style = (Style)FindResource("FlatButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0) };
+        var powerSettings = new Button { Content = L("Открыть параметры питания Windows"), Style = (Style)FindResource("FlatButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0) };
         powerSettings.Click += OpenPowerSettings_Click;
         body.Children.Add(powerSettings);
     }
 
     private void BuildSensorCard(StackPanel body)
     {
-        var card = CardPanel(body, "ДАТЧИКИ ТЕМПЕРАТУРЫ");
-        var row = new DockPanel { LastChildFill = false };
-        row.Children.Add(Paragraph("Источник температуры", 14, false, "MutedBrush"));
-        var source = new ComboBox { Width = 260, HorizontalAlignment = HorizontalAlignment.Right };
-        source.Items.Add(new ComboBoxItem { Content = "Точные (LibreHardwareMonitor)", Tag = "precise" });
-        source.Items.Add(new ComboBoxItem { Content = "Стандартные (ACPI)", Tag = "acpi" });
-        source.SelectedIndex = _settings.SensorSource == "acpi" ? 1 : 0;
-        source.SelectionChanged += (_, _) =>
+        var card = CardPanel(body, L("ДАТЧИКИ ТЕМПЕРАТУРЫ"));
+        var sources = new[] { ("precise", L("Точные (LibreHardwareMonitor)")), ("acpi", L("Стандартные (ACPI)")) };
+        card.Children.Add(ChoiceRow(L("Источник температуры"), sources, _settings.SensorSource, value =>
         {
-            if (source.SelectedItem is not ComboBoxItem item || item.Tag is not string value || value == _settings.SensorSource) return;
+            if (value == _settings.SensorSource) return;
             _settings.SensorSource = value;
             TelemetryService.PreferPreciseSensors = value == "precise";
             _store.Save(_settings);
-            AddHistory(value == "precise" ? "Источник температуры: точные датчики" : "Источник температуры: ACPI", "blue");
-        };
-        DockPanel.SetDock(source, Dock.Right);
-        row.Children.Add(source);
-        card.Children.Add(row);
+            AddHistory(value == "precise" ? L("Источник температуры: точные датчики") : L("Источник температуры: ACPI"), "blue");
+        }, 260));
 
         var installed = SensorService.IsPawnIoInstalled();
         var status = Paragraph(installed
-                ? "Драйвер PawnIO установлен: используются точные датчики (CPU Package у Intel, Tctl/Tdie у AMD)."
-                : "Драйвер PawnIO не установлен — температура берётся из ACPI и может отличаться от реальной.",
+                ? L("Драйвер PawnIO установлен: используются точные датчики (CPU Package у Intel, Tctl/Tdie у AMD).")
+                : L("Драйвер PawnIO не установлен — температура берётся из ACPI и может отличаться от реальной."),
             12, false, "MutedBrush", new Thickness(0, 10, 0, 8));
         card.Children.Add(status);
         var install = new Button
         {
-            Content = "Установить драйвер PawnIO",
+            Content = L("Установить драйвер PawnIO"),
             Style = (Style)FindResource("FlatButton"),
             HorizontalAlignment = HorizontalAlignment.Left,
             Visibility = installed ? Visibility.Collapsed : Visibility.Visible,
@@ -1213,7 +1232,7 @@ public partial class MainWindow : Window
         install.Click += async (_, _) => await InstallPawnIoAsync(install, status);
         card.Children.Add(install);
         card.Children.Add(Paragraph(
-            "PawnIO — подписанный драйвер от namazso, ставится отдельно через winget (пакет namazso.PawnIO). Без него программа работает с ACPI.",
+            L("PawnIO — подписанный драйвер от namazso, ставится отдельно через winget (пакет namazso.PawnIO). Без него программа работает с ACPI."),
             12, false, "MutedBrush", new Thickness(0, 8, 0, 0)));
     }
 
@@ -1231,7 +1250,7 @@ public partial class MainWindow : Window
             }
             else
             {
-                status.Text = "Установка PawnIO через winget… Это может занять до минуты.";
+                status.Text = L("Установка PawnIO через winget… Это может занять до минуты.");
                 result = await SensorService.InstallPawnIoAsync();
             }
 
@@ -1240,25 +1259,25 @@ public partial class MainWindow : Window
                 var (temperature, sensor) = await Task.Run(() => SensorService.ReadCpuTemperature());
                 if (temperature is not null)
                 {
-                    status.Text = $"PawnIO установлен. Датчик: {sensor}, {temperature:0} °C.";
+                    status.Text = L("PawnIO установлен. Датчик: {0}, {1:0} °C.", sensor, temperature);
                     button.Visibility = Visibility.Collapsed;
-                    AddHistory($"Установлен драйвер PawnIO: точные датчики ({sensor})", "green");
+                    AddHistory(L("Установлен драйвер PawnIO: точные датчики ({0})", sensor), "green");
                 }
                 else
                 {
-                    status.Text = "PawnIO установлен, но датчики пока не читаются. Перезапустите программу.";
-                    AddHistory("Установлен драйвер PawnIO", "green");
+                    status.Text = L("PawnIO установлен, но датчики пока не читаются. Перезапустите программу.");
+                    AddHistory(L("Установлен драйвер PawnIO"), "green");
                 }
             }
             else
             {
-                status.Text = "winget недоступен или установка не удалась — открыта официальная страница PawnIO. После установки нажмите кнопку ещё раз.";
-                AddHistory("PawnIO: winget не сработал, открыта страница загрузки", "yellow");
+                status.Text = L("winget недоступен или установка не удалась — открыта официальная страница PawnIO. После установки нажмите кнопку ещё раз.");
+                AddHistory(L("PawnIO: winget не сработал, открыта страница загрузки"), "yellow");
             }
         }
         catch (Exception error)
         {
-            status.Text = "Не удалось установить PawnIO: " + error.Message;
+            status.Text = L("Не удалось установить PawnIO: {0}", Loc.Msg(error.Message));
             App.WriteCrashLog("PawnIO", error);
         }
         finally { button.IsEnabled = true; }
@@ -1266,8 +1285,8 @@ public partial class MainWindow : Window
 
     private void BuildHistoryPage(StackPanel body)
     {
-        AddPageHeading(body, "Журнал событий", "Изменения профилей, состояния питания и автоматизации.");
-        var clear = new Button { Content = "Очистить журнал", Style = (Style)FindResource("FlatButton"), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 0, 10) };
+        AddPageHeading(body, L("Журнал событий"), L("Изменения профилей, состояния питания и автоматизации."));
+        var clear = new Button { Content = L("Очистить журнал"), Style = (Style)FindResource("FlatButton"), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 0, 10) };
         clear.Click += (_, _) => { _settings.History.Clear(); _settings.EventItems.Clear(); _store.Save(_settings); RefreshEvents(); };
         body.Children.Add(clear);
         var card = new Border { Style = (Style)FindResource("CardBorder"), Padding = new Thickness(12, 6, 12, 6) };
@@ -1294,20 +1313,15 @@ public partial class MainWindow : Window
 
     private CheckBox MakeCheckBox(string text, bool value)
     {
-        return new CheckBox { Content = text, IsChecked = value, Style = (Style)FindResource("CheckBoxStyle") };
+        // Текст флажка переносится на новую строку, а не обрезается на узком окне и длинных переводах.
+        var content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
+        return new CheckBox { Content = content, IsChecked = value, Style = (Style)FindResource("CheckBoxStyle") };
     }
 
     private UIElement ProfileSelector(string label, string value, Action<string> change)
     {
-        var row = new DockPanel { Margin = new Thickness(0, 10, 0, 0), LastChildFill = false };
-        row.Children.Add(Paragraph(label, 14, false, "MutedBrush"));
-        var combo = new ComboBox { Width = 180, HorizontalAlignment = HorizontalAlignment.Right, Tag = value };
-        foreach (var item in Presets) combo.Items.Add(new ComboBoxItem { Content = item.Value.Name, Tag = item.Key });
-        combo.SelectedItem = combo.Items.OfType<ComboBoxItem>().FirstOrDefault(item => Equals(item.Tag, value));
-        combo.SelectionChanged += (_, _) => { if (combo.SelectedItem is ComboBoxItem selected && selected.Tag is string key) change(key); };
-        DockPanel.SetDock(combo, Dock.Right);
-        row.Children.Add(combo);
-        return row;
+        var options = Presets.Keys.Select(key => (key, PresetName(key))).ToArray();
+        return ChoiceRow(label, options, value, change);
     }
 
     private TextBlock Paragraph(string text, double size, bool bold, string brush, Thickness? margin = null)
@@ -1342,14 +1356,14 @@ public partial class MainWindow : Window
             await Task.Run(() => SetStartupTask(enabled));
             _settings.ApplyStartup = enabled;
             _store.Save(_settings);
-            AddHistory("Применение профиля при входе в Windows " + (enabled ? "включено" : "выключено"), "blue");
+            AddHistory(enabled ? L("Применение профиля при входе в Windows включено") : L("Применение профиля при входе в Windows выключено"), "blue");
         }
         catch (Exception error)
         {
             _updatingUi = true;
             try { control.IsChecked = previous; }
             finally { _updatingUi = false; }
-            MessageBox.Show(this, error.Message, "Не удалось изменить запуск", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(this, Loc.Msg(error.Message), L("Не удалось изменить запуск"), MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
@@ -1376,7 +1390,7 @@ public partial class MainWindow : Window
             return;
         }
         Hide();
-        SetFooter("Приложение работает в системном трее");
+        SetFooter(L("Приложение работает в системном трее"));
     }
 
     private void ShowWindow()
@@ -1440,7 +1454,7 @@ public partial class MainWindow : Window
     {
         if (_updatingUi || BoostToggle.IsChecked is null) return;
         await ApplyPresetAsync(BoostToggle.IsChecked.Value ? "max" : "eco",
-            BoostToggle.IsChecked.Value ? "CPU Boost включён для сети и батареи" : "CPU Boost выключен для сети и батареи");
+            BoostToggle.IsChecked.Value ? L("CPU Boost включён для сети и батареи") : L("CPU Boost выключен для сети и батареи"));
     }
 
     private async void EcoPreset_Click(object sender, RoutedEventArgs e) => await ApplyPresetAsync("eco");
@@ -1454,7 +1468,7 @@ public partial class MainWindow : Window
     private void OpenPowerSettings_Click(object sender, RoutedEventArgs e)
     {
         try { Process.Start(new ProcessStartInfo(PowerControl.OpenPowerSettingsUri) { UseShellExecute = true }); }
-        catch (Exception error) { MessageBox.Show(this, error.Message, "Не удалось открыть параметры", MessageBoxButton.OK, MessageBoxImage.Error); }
+        catch (Exception error) { MessageBox.Show(this, Loc.Msg(error.Message), L("Не удалось открыть параметры"), MessageBoxButton.OK, MessageBoxImage.Error); }
     }
 
     private void Minimize_Click(object sender, RoutedEventArgs e)
