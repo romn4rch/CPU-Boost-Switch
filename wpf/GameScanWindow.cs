@@ -21,7 +21,7 @@ internal sealed class GameScanWindow : Window
     public GameScanWindow(Window owner, IReadOnlyList<ScannedGame> games, ICollection<string> existing)
     {
         Owner = owner;
-        Title = "Найденные игры";
+        Title = Loc.T("Найденные игры");
         Width = 680;
         Height = 580;
         MinWidth = 440;
@@ -36,22 +36,22 @@ internal sealed class GameScanWindow : Window
         var root = new DockPanel { Margin = new Thickness(18) };
 
         var header = MakeText(
-            $"Найдено игр: {games.Count}. Отметьте нужные и проверьте исполняемый файл. По умолчанию выбран самый крупный файл без лаунчеров, установщиков и античитов.",
+            Loc.F("Найдено игр: {0}. Отметьте нужные и проверьте исполняемый файл. По умолчанию выбран самый крупный файл без лаунчеров, установщиков и античитов.", games.Count),
             13, "MutedBrush");
         header.Margin = new Thickness(0, 0, 0, 12);
         DockPanel.SetDock(header, Dock.Top);
         root.Children.Add(header);
 
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+        var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
         DockPanel.SetDock(buttons, Dock.Bottom);
-        var all = MakeButton("Отметить все");
+        var all = MakeButton(Loc.T("Отметить все"));
         all.Click += (_, _) => SetAll(true);
-        var none = MakeButton("Снять все");
+        var none = MakeButton(Loc.T("Снять все"));
         none.Click += (_, _) => SetAll(false);
-        var add = MakeButton("Добавить выбранные");
+        var add = MakeButton(Loc.T("Добавить выбранные"));
         add.IsDefault = true;
         add.Click += (_, _) => Accept();
-        var cancel = MakeButton("Отмена");
+        var cancel = MakeButton(Loc.T("Отмена"));
         cancel.IsCancel = true;
         buttons.Children.Add(all);
         buttons.Children.Add(none);
@@ -75,7 +75,7 @@ internal sealed class GameScanWindow : Window
             IsChecked = !added && game.Confident,
             IsEnabled = !added,
             VerticalAlignment = VerticalAlignment.Center,
-            Content = MakeText(added ? $"{game.Name} — уже добавлена" : game.Name, 14, "TextBrush"),
+            Content = MakeText(added ? Loc.F("{0} — уже добавлена", game.Name) : game.Name, 14, "TextBrush"),
         };
         if (TryFindResource("CheckBoxStyle") is Style checkStyle) check.Style = checkStyle;
 
@@ -141,7 +141,7 @@ internal sealed class GameScanWindow : Window
 
     private Button MakeButton(string text)
     {
-        var button = new Button { Content = text, Margin = new Thickness(8, 0, 0, 0), MinWidth = 90, Padding = new Thickness(12, 6, 12, 6) };
+        var button = new Button { Content = text, Margin = new Thickness(8, 4, 0, 0), MinWidth = 90, Padding = new Thickness(12, 6, 12, 6) };
         if (TryFindResource("FlatButton") is Style style) button.Style = style;
         return button;
     }
