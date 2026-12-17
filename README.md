@@ -37,7 +37,7 @@ Download from the [Releases](https://github.com/romn4rch/CPU-Boost-Switch/releas
 Silent install:
 
 ```
-CPUBoostSwitch_Setup_3.0.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
+CPUBoostSwitch_Setup_3.0.1.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
 ```
 
 ## Usage
@@ -61,7 +61,7 @@ Requirements: .NET 10 SDK and (for the installer) Inno Setup 6.
 ```
 dotnet build wpf\CPUBoostSwitch.Wpf.csproj -c Release
 build_exe.bat                       :: produces dist\CPUBoostSwitch.exe
-ISCC.exe CPUBoostSwitch.iss         :: produces Output\CPUBoostSwitch_Setup_3.0.0.exe
+ISCC.exe CPUBoostSwitch.iss         :: produces Output\CPUBoostSwitch_Setup_3.0.1.exe
 ```
 
 Pushing a `v*` tag runs the release workflow, which publishes the portable exe
