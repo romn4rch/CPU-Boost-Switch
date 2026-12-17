@@ -68,7 +68,7 @@ internal sealed class SparklineChart : FrameworkElement
 
         if (values.Count == 0)
         {
-            DrawText(dc, "Нет данных", new Point(4, TopPadding + plotHeight / 2 - 8), 11, _text, pixelsPerDip);
+            DrawText(dc, Loc.T("No data"), new Point(4, TopPadding + plotHeight / 2 - 8), 11, _text, pixelsPerDip);
         }
         else
         {

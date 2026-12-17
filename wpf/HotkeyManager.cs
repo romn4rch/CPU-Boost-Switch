@@ -153,8 +153,8 @@ internal sealed class HotkeyManager : IDisposable
     }
 
     private static string Describe(HotkeyGesture gesture, int code) => code == ErrorHotkeyAlreadyRegistered
-        ? $"{gesture} уже занята другой программой (код {code})"
-        : $"{gesture} не зарегистрирована (код {code})";
+        ? Loc.T("{0} is already used by another program (code {1})", gesture, code)
+        : Loc.T("{0} could not be registered (code {1})", gesture, code);
 
     private IntPtr WndProc(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {

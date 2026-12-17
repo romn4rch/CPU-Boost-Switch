@@ -24,6 +24,8 @@ internal sealed class AppSettings
         ["toggle"] = "Ctrl+Alt+B",
     };
 
+    /// <summary>Язык интерфейса: auto (как в Windows) или код культуры, например en-US или ru-RU.</summary>
+    [JsonPropertyName("language")] public string Language { get; set; } = "auto";
     [JsonPropertyName("themeMode")] public string ThemeMode { get; set; } = "light";
     [JsonPropertyName("useWindowsAccent")] public bool UseWindowsAccent { get; set; }
     [JsonPropertyName("backup")] public Dictionary<string, PowerSnapshot> Backup { get; set; } = new();
@@ -70,6 +72,7 @@ internal sealed class AppSettings
 
     public void Normalize()
     {
+        Language = string.IsNullOrWhiteSpace(Language) ? "auto" : Language.Trim();
         if (ThemeMode is not ("light" or "dark" or "system")) ThemeMode = "light";
         if (LastPreset is not ("eco" or "balance" or "max")) LastPreset = "balance";
         if (LastBoostPreset is not ("balance" or "max")) LastBoostPreset = "max";
@@ -145,8 +148,11 @@ internal sealed class SettingsStore
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "CPUBoostSwitch", "settings.json");
 
-    /// <summary>Сообщение для пользователя, если файл настроек был повреждён.</summary>
-    public string? LoadWarning { get; private set; }
+    /// <summary>Файл настроек был повреждён и сброшен (сообщение строится после выбора языка).</summary>
+    public bool LoadFailed { get; private set; }
+
+    /// <summary>Имя сохранённой копии повреждённого файла или null, если копию сделать не удалось.</summary>
+    public string? CorruptCopyName { get; private set; }
 
     /// <summary>Текст последней ошибки записи настроек (null, если запись прошла успешно).</summary>
     public string? LastSaveError { get; private set; }
@@ -170,16 +176,14 @@ internal sealed class SettingsStore
         catch (Exception error)
         {
             // Не теряем файл молча: сохраняем копию повреждённых настроек рядом с оригиналом.
+            LoadFailed = true;
             var backupName = $"settings.corrupt-{DateTime.Now:yyyyMMdd-HHmmss}.json";
             try
             {
                 File.Copy(FilePath, Path.Combine(Path.GetDirectoryName(FilePath)!, backupName), true);
-                LoadWarning = $"Файл настроек повреждён и сброшен. Копия сохранена как {backupName}.";
+                CorruptCopyName = backupName;
             }
-            catch
-            {
-                LoadWarning = "Файл настроек повреждён и сброшен к значениям по умолчанию.";
-            }
+            catch { }
             App.WriteCrashLog("Settings", error);
         }
 
@@ -190,8 +194,8 @@ internal sealed class SettingsStore
     }
 
     /// <summary>
-    /// Пытается достать из повреждённого файла самое важное: исходные значения Windows
-    /// и незавершённые температурные/игровые переопределения.
+    /// Пытается достать из повреждённого файла самое важное: исходные значения Windows,
+    /// незавершённые температурные/игровые переопределения и язык.
     /// </summary>
     private static void Salvage(string json, AppSettings target)
     {
@@ -210,6 +214,8 @@ internal sealed class SettingsStore
                 try { target.ThermalOverrides = thermal.Deserialize<Dictionary<string, PowerSnapshot>>(JsonOptions) ?? new(); } catch { }
             if (root.TryGetProperty("game_override", out var game))
                 try { target.GameOverride = game.Deserialize<GameSnapshot>(JsonOptions); } catch { }
+            if (root.TryGetProperty("language", out var language) && language.ValueKind == JsonValueKind.String)
+                target.Language = language.GetString() ?? "auto";
         }
     }
 
@@ -239,7 +245,7 @@ internal sealed class SettingsStore
     public void Export(AppSettings settings, string path)
     {
         var copy = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(settings, JsonOptions), JsonOptions)
-                   ?? throw new InvalidOperationException("Не удалось подготовить настройки к экспорту.");
+                   ?? throw new InvalidOperationException(Loc.T("Could not prepare the settings for export."));
         copy.Backup = new Dictionary<string, PowerSnapshot>();
         copy.ThermalOverrides = new Dictionary<string, PowerSnapshot>();
         copy.GameOverride = null;
@@ -257,10 +263,10 @@ internal sealed class SettingsStore
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object
                 || !(root.TryGetProperty("last_preset", out _) || root.TryGetProperty("auto_power", out _)))
-                throw new InvalidDataException("Файл не похож на настройки CPU Boost Switch.");
+                throw new InvalidDataException(Loc.T("The file does not look like CPU Boost Switch settings."));
         }
         return JsonSerializer.Deserialize<AppSettings>(json, JsonOptions)
-               ?? throw new InvalidDataException("Файл не содержит настроек CPU Boost Switch.");
+               ?? throw new InvalidDataException(Loc.T("The file does not look like CPU Boost Switch settings."));
     }
 }
 

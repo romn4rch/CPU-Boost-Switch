@@ -97,8 +97,7 @@ public partial class App : Application
         if (_errorDialogShown) return;
         _errorDialogShown = true;
         MessageBox.Show(
-            "Произошла непредвиденная ошибка. Приложение продолжит работу.\n\n" + e.Exception.Message +
-            "\n\nПодробности записаны в файл:\n" + CrashLogPath,
+            Loc.T("An unexpected error occurred. The app will keep running.\n\n{0}\n\nDetails were written to:\n{1}", e.Exception.Message, CrashLogPath),
             "CPU Boost Switch", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
