@@ -67,9 +67,9 @@ internal static class PowerControl
 
         var output = Run("powercfg.exe", "/getactivescheme");
         var guid = GuidPattern.Match(output).Value;
-        if (guid.Length == 0) throw new InvalidOperationException("Windows не вернула активную схему питания: " + output.Trim());
+        if (guid.Length == 0) throw new InvalidOperationException(Loc.T("Windows did not return the active power plan: {0}", output.Trim()));
         var nameMatch = Regex.Match(output, @"\((.*?)\)");
-        return new PowerScheme(guid.ToLowerInvariant(), nameMatch.Success ? nameMatch.Groups[1].Value.Trim() : "Схема питания Windows");
+        return new PowerScheme(guid.ToLowerInvariant(), nameMatch.Success ? nameMatch.Groups[1].Value.Trim() : Loc.T("Windows power plan"));
     }
 
     public static (int Ac, int Dc) ReadModes(string scheme)
@@ -78,7 +78,7 @@ internal static class PowerControl
 
         var output = Run("powercfg.exe", $"/query {scheme} {SubProcessor} {BoostMode}");
         var values = HexPattern.Matches(output).Select(match => int.Parse(match.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToArray();
-        if (values.Length < 2) throw new InvalidOperationException("Не удалось прочитать параметры CPU Boost из схемы питания.");
+        if (values.Length < 2) throw new InvalidOperationException(Loc.T("Could not read the CPU Boost settings from the power plan."));
         return (values[^2], values[^1]);
     }
 
@@ -89,7 +89,8 @@ internal static class PowerControl
         {
             WriteModes(scheme, ac, dc);
             var actual = ReadModes(scheme);
-            if (actual != (ac, dc)) throw new InvalidOperationException($"Повторная проверка получила AC {actual.Ac} и DC {actual.Dc} вместо {ac} и {dc}.");
+            if (actual != (ac, dc))
+                throw new InvalidOperationException(Loc.T("Verification read AC {0} and DC {1} instead of {2} and {3}.", actual.Ac, actual.Dc, ac, dc));
             return actual;
         }
         catch (Exception error)
@@ -97,11 +98,11 @@ internal static class PowerControl
             try
             {
                 WriteModes(scheme, previous.Ac, previous.Dc);
-                if (ReadModes(scheme) != previous) throw new InvalidOperationException("Windows не подтвердила возврат предыдущих значений.");
+                if (ReadModes(scheme) != previous) throw new InvalidOperationException(Loc.T("Windows did not confirm that the previous values were restored."));
             }
             catch (Exception rollback)
             {
-                throw new InvalidOperationException(error.Message + "\nНе удалось вернуть предыдущие значения: " + rollback.Message, error);
+                throw new InvalidOperationException(Loc.T("{0}\nCould not restore the previous values: {1}", error.Message, rollback.Message), error);
             }
             throw;
         }
@@ -125,20 +126,20 @@ internal static class PowerControl
     public static string? WriteExtras(string scheme, PowerExtras extras)
     {
         if (extras.IsEmpty) return null;
-        if (!Guid.TryParse(scheme, out var schemeGuid)) return "Не удалось определить схему питания для дополнительных параметров.";
+        if (!Guid.TryParse(scheme, out var schemeGuid)) return Loc.T("Could not identify the power plan for the extra settings.");
 
         var failed = new List<string>();
-        if (!TryWriteIndex(schemeGuid, ThrottleMaxGuid, true, extras.ThrottleAc)) failed.Add("макс. состояние процессора (сеть)");
-        if (!TryWriteIndex(schemeGuid, ThrottleMaxGuid, false, extras.ThrottleDc)) failed.Add("макс. состояние процессора (батарея)");
-        if (!TryWriteIndex(schemeGuid, CoolingPolicyGuid, true, extras.CoolingAc)) failed.Add("политика охлаждения (сеть)");
-        if (!TryWriteIndex(schemeGuid, CoolingPolicyGuid, false, extras.CoolingDc)) failed.Add("политика охлаждения (батарея)");
+        if (!TryWriteIndex(schemeGuid, ThrottleMaxGuid, true, extras.ThrottleAc)) failed.Add(Loc.T("maximum processor state (plugged in)"));
+        if (!TryWriteIndex(schemeGuid, ThrottleMaxGuid, false, extras.ThrottleDc)) failed.Add(Loc.T("maximum processor state (battery)"));
+        if (!TryWriteIndex(schemeGuid, CoolingPolicyGuid, true, extras.CoolingAc)) failed.Add(Loc.T("cooling policy (plugged in)"));
+        if (!TryWriteIndex(schemeGuid, CoolingPolicyGuid, false, extras.CoolingDc)) failed.Add(Loc.T("cooling policy (battery)"));
 
         var activeGuid = schemeGuid;
         try { PowerSetActiveScheme(IntPtr.Zero, ref activeGuid); } catch { }
 
         return failed.Count == 0
             ? null
-            : "Windows не приняла параметры: " + string.Join(", ", failed) + ". Возможно, на этом устройстве они не поддерживаются.";
+            : Loc.T("Windows did not accept: {0}. These settings may not be supported on this device.", string.Join(", ", failed));
     }
 
     public static string OpenPowerSettingsUri => "ms-settings:powersleep";
@@ -192,7 +193,7 @@ internal static class PowerControl
             Guid guid;
             try { guid = Marshal.PtrToStructure<Guid>(pointer); }
             finally { LocalFree(pointer); }
-            scheme = new PowerScheme(guid.ToString("D"), ReadFriendlyName(guid) ?? "Схема питания Windows");
+            scheme = new PowerScheme(guid.ToString("D"), ReadFriendlyName(guid) ?? Loc.T("Windows power plan"));
             return true;
         }
         catch { return false; }
@@ -261,7 +262,7 @@ internal static class PowerControl
         if (!process.WaitForExit(CommandTimeoutMs))
         {
             try { process.Kill(true); } catch { /* процесс уже завершился */ }
-            throw new TimeoutException($"Команда {executable} выполнялась слишком долго.");
+            throw new TimeoutException(Loc.T("The {0} command took too long.", executable));
         }
 
         process.WaitForExit();

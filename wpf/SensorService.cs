@@ -176,7 +176,7 @@ internal static class SensorService
             await Task.Delay(500);
         }
 
-        App.WriteCrashLog("PawnIO", new InvalidOperationException($"winget завершился с кодом {exitCode}, драйвер не обнаружен."));
+        App.WriteCrashLog("PawnIO", new InvalidOperationException($"winget exited with code {exitCode}; the driver was not detected."));
         OpenDownloadPage();
         return PawnIoInstallResult.OpenedDownloadPage;
     }

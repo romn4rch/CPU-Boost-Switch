@@ -106,12 +106,12 @@ internal static class UpdateService
     public static async Task<string> DownloadVerifiedAsync(UpdateInfo info, bool installedCopy)
     {
         var asset = installedCopy ? info.Setup : info.Portable;
-        if (asset is null) throw new InvalidOperationException("В релизе нет подходящего файла для обновления.");
-        if (info.Checksums is null) throw new InvalidOperationException($"В релизе нет {ChecksumsFile}: целостность файла нельзя проверить.");
+        if (asset is null) throw new InvalidOperationException(Loc.T("The release has no suitable file for this update."));
+        if (info.Checksums is null) throw new InvalidOperationException(Loc.T("The release has no {0}, so the file cannot be verified.", ChecksumsFile));
 
         var sums = await Http.GetStringAsync(info.Checksums.Url);
         var expected = ParseChecksum(sums, asset.Name)
-            ?? throw new InvalidOperationException($"В {ChecksumsFile} нет хеша для {asset.Name}.");
+            ?? throw new InvalidOperationException(Loc.T("{0} has no checksum for {1}.", ChecksumsFile, asset.Name));
 
         var folder = Path.Combine(Path.GetTempPath(), "CPUBoostSwitch_update");
         Directory.CreateDirectory(folder);
@@ -132,7 +132,7 @@ internal static class UpdateService
         if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
         {
             try { File.Delete(target); } catch { }
-            throw new InvalidOperationException("Контрольная сумма не совпала: файл повреждён при загрузке или подменён. Обновление отменено.");
+            throw new InvalidOperationException(Loc.T("Checksum mismatch: the file was damaged during download or replaced. The update was cancelled."));
         }
         return target;
     }
@@ -156,7 +156,7 @@ internal static class UpdateService
     /// </summary>
     public static void ScheduleApply(string downloadedFile, bool installedCopy)
     {
-        var exe = Environment.ProcessPath ?? throw new InvalidOperationException("Не удалось определить путь к программе.");
+        var exe = Environment.ProcessPath ?? throw new InvalidOperationException(Loc.T("Could not determine the program path."));
         var pid = Environment.ProcessId;
         static string Quote(string value) => "'" + value.Replace("'", "''") + "'";
 
