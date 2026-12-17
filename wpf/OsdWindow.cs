@@ -9,7 +9,7 @@ using System.Windows.Threading;
 namespace CPUBoostSwitch;
 
 /// <summary>
-/// Короткое полупрозрачное уведомление в правом нижнем углу (OSD). Не забирает фокус,
+/// Короткое полупрозрачное уведомление (OSD) в выбранном углу экрана. Не забирает фокус,
 /// не перехватывает мышь и не появляется на панели задач, поэтому не мешает игре.
 /// В играх в эксклюзивном полноэкранном режиме Windows может его не показать.
 /// </summary>
@@ -19,6 +19,7 @@ internal sealed class OsdWindow : Window
     private const long WsExTransparent = 0x00000020;
     private const long WsExToolWindow = 0x00000080;
     private const long WsExNoActivate = 0x08000000;
+    private const double ScreenMargin = 24;
 
     private readonly TextBlock _title;
     private readonly TextBlock _text;
@@ -83,7 +84,9 @@ internal sealed class OsdWindow : Window
         SourceInitialized += (_, _) => MakeClickThrough();
     }
 
-    public void ShowMessage(string title, string text, Color accent)
+    /// <param name="corner">top-left, top-right, bottom-left или bottom-right.</param>
+    /// <param name="seconds">Сколько секунд уведомление видно до начала затухания.</param>
+    public void ShowMessage(string title, string text, Color accent, string corner = "bottom-right", double seconds = 1.5)
     {
         _title.Text = title;
         _text.Text = text;
@@ -94,11 +97,12 @@ internal sealed class OsdWindow : Window
         if (!IsVisible) Show();
         UpdateLayout();
         var area = SystemParameters.WorkArea;
-        Left = area.Right - ActualWidth - 24;
-        Top = area.Bottom - ActualHeight - 24;
+        Left = corner.EndsWith("left", StringComparison.Ordinal) ? area.Left + ScreenMargin : area.Right - ActualWidth - ScreenMargin;
+        Top = corner.StartsWith("top", StringComparison.Ordinal) ? area.Top + ScreenMargin : area.Bottom - ActualHeight - ScreenMargin;
 
         BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(120)));
         _timer.Stop();
+        _timer.Interval = TimeSpan.FromSeconds(Math.Clamp(seconds, 0.5, 5));
         _timer.Start();
     }
 
