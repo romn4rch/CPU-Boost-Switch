@@ -1,0 +1,414 @@
+<Window x:Class="CPUBoostSwitch.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="http://schemas.microsoft.com/winfx/2006/xaml/presentation/options"
+        xmlns:chrome="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="CPU Boost Switch" Width="1320" Height="980" MinWidth="1020" MinHeight="740"
+        WindowStyle="None" ResizeMode="CanResize" AllowsTransparency="False"
+        Background="Transparent" WindowStartupLocation="CenterScreen"
+        Loaded="Window_Loaded" SourceInitialized="Window_SourceInitialized"
+        Closing="Window_Closing" StateChanged="Window_StateChanged">
+    <chrome:WindowChrome.WindowChrome>
+        <chrome:WindowChrome CaptionHeight="58" ResizeBorderThickness="8" GlassFrameThickness="0"
+                             CornerRadius="12" UseAeroCaptionButtons="False" />
+    </chrome:WindowChrome.WindowChrome>
+    <Window.Resources>
+        <SolidColorBrush x:Key="WindowBrush" Color="#EEF4FC" />
+        <SolidColorBrush x:Key="SidebarBrush" Color="#F7FAFF" />
+        <SolidColorBrush x:Key="CardBrush" Color="#FCFDFF" />
+        <SolidColorBrush x:Key="CardAltBrush" Color="#E7F0FC" />
+        <SolidColorBrush x:Key="TextBrush" Color="#101828" />
+        <SolidColorBrush x:Key="MutedBrush" Color="#65738A" />
+        <SolidColorBrush x:Key="BorderBrush" Color="#D7E1EF" />
+        <SolidColorBrush x:Key="AccentBrush" Color="#0878E8" />
+        <SolidColorBrush x:Key="AccentHoverBrush" Color="#0866C8" />
+        <SolidColorBrush x:Key="AccentSoftBrush" Color="#E2EEFF" />
+        <SolidColorBrush x:Key="GoodBrush" Color="#16884C" />
+        <SolidColorBrush x:Key="GoodSoftBrush" Color="#E6F6ED" />
+        <SolidColorBrush x:Key="BadBrush" Color="#C6353E" />
+        <SolidColorBrush x:Key="WarnBrush" Color="#C67912" />
+        <Style x:Key="CardBorder" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="16" />
+            <Setter Property="Padding" Value="16" />
+        </Style>
+        <Style x:Key="NavButton" TargetType="Button">
+            <Setter Property="Height" Value="48" />
+            <Setter Property="Margin" Value="0,3" />
+            <Setter Property="Padding" Value="16,0" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="NavSurface" Background="{TemplateBinding Background}" CornerRadius="10">
+                            <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Left" Margin="{TemplateBinding Padding}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="NavSurface" Property="Background" Value="{DynamicResource CardAltBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="NavSurface" Property="Opacity" Value="0.78" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="FlatButton" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource CardAltBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            <Setter Property="Padding" Value="14,9" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Surface" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="10" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Surface" Property="Opacity" Value="0.78" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="CardButton" TargetType="Button" BasedOn="{StaticResource FlatButton}">
+            <Setter Property="Background" Value="{DynamicResource CardBrush}" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Surface" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="16" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Surface" Property="Opacity" Value="0.8" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="SwitchButton" TargetType="ToggleButton">
+            <Setter Property="Width" Value="104" />
+            <Setter Property="Height" Value="54" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Grid>
+                            <Border x:Name="Track" Background="#A7B1C0" CornerRadius="28" />
+                            <Ellipse x:Name="Thumb" Width="42" Height="42" Margin="6"
+                                     HorizontalAlignment="Left" Fill="White">
+                                <Ellipse.Effect>
+                                    <DropShadowEffect BlurRadius="8" ShadowDepth="1" Opacity="0.18" />
+                                </Ellipse.Effect>
+                            </Ellipse>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Track" Property="Background" Value="{DynamicResource AccentBrush}" />
+                                <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Track" Property="Opacity" Value="0.88" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Track" Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="CaptionButton" TargetType="Button" BasedOn="{StaticResource FlatButton}">
+            <Setter Property="Width" Value="44" />
+            <Setter Property="Height" Value="34" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style x:Key="SectionTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="20" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            <Setter Property="Margin" Value="0,20,0,10" />
+            <Setter Property="FontFamily" Value="Segoe UI Variable Display, Segoe UI" />
+        </Style>
+        <Style x:Key="CheckBoxStyle" TargetType="CheckBox">
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Margin" Value="0,6" />
+            <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI" />
+        </Style>
+        <DataTemplate x:Key="EventTemplate">
+            <Grid Margin="6,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="22" />
+                    <ColumnDefinition Width="64" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Ellipse Width="10" Height="10" Fill="{Binding Brush}" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{Binding Time}" Foreground="{DynamicResource MutedBrush}" FontSize="14" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" Text="{Binding Text}" Foreground="{DynamicResource TextBrush}" FontSize="14" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            </Grid>
+        </DataTemplate>
+    </Window.Resources>
+
+    <Border x:Name="WindowSurface" CornerRadius="12" Background="{DynamicResource WindowBrush}"
+            BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" ClipToBounds="True">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="58" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Grid Grid.Row="0" Background="{DynamicResource SidebarBrush}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="20,0,0,0">
+                    <TextBlock Text="ϟ" FontSize="30" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" Margin="0,0,14,0" />
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="CPU Boost Switch" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                        <TextBlock Text="Больше производительности. На ваших условиях." FontSize="12" Foreground="{DynamicResource MutedBrush}" />
+                    </StackPanel>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <Button Style="{StaticResource CaptionButton}" chrome:WindowChrome.IsHitTestVisibleInChrome="True"
+                            Content="&#xE921;" FontFamily="Segoe Fluent Icons" Click="Minimize_Click" />
+                    <Button Style="{StaticResource CaptionButton}" chrome:WindowChrome.IsHitTestVisibleInChrome="True"
+                            Content="&#xE922;" FontFamily="Segoe Fluent Icons" Click="Maximize_Click" />
+                    <Button x:Name="CloseButton" Style="{StaticResource CaptionButton}" chrome:WindowChrome.IsHitTestVisibleInChrome="True"
+                            Content="&#xE8BB;" FontFamily="Segoe Fluent Icons" Click="Close_Click" />
+                </StackPanel>
+            </Grid>
+
+            <Grid Grid.Row="1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="238" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border Grid.Column="0" Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,1,0">
+                    <Grid Margin="12,16,12,14">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <StackPanel x:Name="NavigationPanel">
+                            <Button x:Name="NavHome" Style="{StaticResource NavButton}" Click="Navigate_Click" Tag="home">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE80F;" FontFamily="Segoe Fluent Icons" FontSize="18" Width="32"/><TextBlock Text="Главная"/></StackPanel>
+                            </Button>
+                            <Button x:Name="NavProfiles" Style="{StaticResource NavButton}" Click="Navigate_Click" Tag="profiles">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="◈" FontFamily="Segoe UI Symbol" FontSize="18" Width="32"/><TextBlock Text="Профили"/></StackPanel>
+                            </Button>
+                            <Button x:Name="NavSettings" Style="{StaticResource NavButton}" Click="Navigate_Click" Tag="settings">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons" FontSize="18" Width="32"/><TextBlock Text="Настройки"/></StackPanel>
+                            </Button>
+                            <Button x:Name="NavMonitoring" Style="{StaticResource NavButton}" Click="Navigate_Click" Tag="monitoring">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9D9;" FontFamily="Segoe Fluent Icons" FontSize="18" Width="32"/><TextBlock Text="Мониторинг"/></StackPanel>
+                            </Button>
+                            <Button x:Name="NavHistory" Style="{StaticResource NavButton}" Click="Navigate_Click" Tag="history">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8A5;" FontFamily="Segoe Fluent Icons" FontSize="18" Width="32"/><TextBlock Text="Журнал"/></StackPanel>
+                            </Button>
+                            <Button x:Name="NavAbout" Style="{StaticResource NavButton}" Click="Navigate_Click" Tag="about">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE946;" FontFamily="Segoe Fluent Icons" FontSize="18" Width="32"/><TextBlock Text="О программе"/></StackPanel>
+                            </Button>
+                        </StackPanel>
+                        <Button Grid.Row="1" Style="{StaticResource FlatButton}" Click="OpenPowerSettings_Click"
+                                HorizontalContentAlignment="Left" Padding="12,12" Margin="0,12,0,0">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="⊞" FontFamily="Segoe UI Symbol" FontSize="22" Foreground="{DynamicResource AccentBrush}" Margin="0,0,10,0" />
+                                <TextBlock Text="Открыть параметры&#x0a;питания Windows" FontSize="12" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                </Border>
+
+                <Grid Grid.Column="1" Background="Transparent">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="58" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="48" />
+                    </Grid.RowDefinitions>
+                    <Grid Grid.Row="0" Margin="26,0,26,0">
+                        <TextBlock x:Name="PageTitle" Text="Главная" FontSize="24" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                        <Button x:Name="ThemeButton" Style="{StaticResource FlatButton}" Content="&#xE793;" FontFamily="Segoe Fluent Icons"
+                                Width="42" Height="34" Padding="0" HorizontalAlignment="Right" Click="ThemeButton_Click"
+                                ToolTip="Переключить светлую и тёмную тему" />
+                    </Grid>
+
+                    <ContentControl x:Name="PageHost" Grid.Row="1">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel x:Name="HomePage" Margin="26,10,26,18">
+                                <Grid Margin="0,0,0,16">
+                                    <StackPanel>
+                                        <TextBlock Text="CPU Boost" FontSize="32" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                                        <TextBlock Text="Управляйте производительностью процессора в один клик" FontSize="15" Foreground="{DynamicResource MutedBrush}" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" VerticalAlignment="Top" CornerRadius="24" Background="{DynamicResource GoodSoftBrush}" Padding="16,9" BorderBrush="#CBEBD8" BorderThickness="1">
+                                        <StackPanel Orientation="Horizontal"><Ellipse Width="10" Height="10" Fill="{DynamicResource GoodBrush}" VerticalAlignment="Center" Margin="0,0,9,0"/><TextBlock Text="Приложение активно" Foreground="{DynamicResource GoodBrush}" FontSize="13" VerticalAlignment="Center"/></StackPanel>
+                                    </Border>
+                                </Grid>
+
+                                <Border Style="{StaticResource CardBorder}" Background="{DynamicResource AccentSoftBrush}" Padding="22" Margin="0,0,0,2">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="126"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                        <ToggleButton x:Name="BoostToggle" Grid.Column="0" Style="{StaticResource SwitchButton}" IsChecked="False"
+                                                      Click="BoostToggle_Click" VerticalAlignment="Center" HorizontalAlignment="Left"
+                                                      ToolTip="Включить или выключить CPU Boost" />
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <TextBlock Text="СОСТОЯНИЕ ПРОЦЕССОРА" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" />
+                                            <TextBlock x:Name="BoostStateText" Text="Проверка состояния…" FontSize="23" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,2,0,0" />
+                                            <TextBlock x:Name="BoostStateDescription" Text="Параметры CPU Boost активной схемы питания" FontSize="14" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,4,12,0" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+
+                                <TextBlock Text="Быстрые режимы" Style="{StaticResource SectionTitle}" />
+                                <Grid Margin="0,0,0,2">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                    <Button x:Name="EcoPresetButton" Grid.Column="0" Style="{StaticResource CardButton}" Click="EcoPreset_Click" Margin="0,0,7,0" Padding="18,16">
+                                        <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="24"/></Grid.ColumnDefinitions>
+                                            <TextBlock Text="🍃" FontFamily="Segoe UI Emoji" FontSize="27" />
+                                            <Ellipse x:Name="EcoPresetDot" Grid.Column="1" Width="20" Height="20" Stroke="{DynamicResource BorderBrush}" StrokeThickness="1.5" />
+                                            <TextBlock Grid.Row="1" Text="Экономия" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,10,0,4" />
+                                            <TextBlock Grid.Row="2" Text="Boost выключен&#x0a;от сети и батареи" FontSize="14" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
+                                        </Grid>
+                                    </Button>
+                                    <Button x:Name="BalancePresetButton" Grid.Column="1" Style="{StaticResource CardButton}" Click="BalancePreset_Click" Margin="4,0" Padding="18,16">
+                                        <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="24"/></Grid.ColumnDefinitions>
+                                            <TextBlock Text="⚖" FontFamily="Segoe UI Symbol" FontSize="28" Foreground="{DynamicResource AccentBrush}" />
+                                            <Ellipse x:Name="BalancePresetDot" Grid.Column="1" Width="20" Height="20" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.5" />
+                                            <TextBlock Grid.Row="1" Text="Баланс" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,10,0,4" />
+                                            <TextBlock Grid.Row="2" Text="Включён от сети&#x0a;выключен от батареи" FontSize="14" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
+                                        </Grid>
+                                    </Button>
+                                    <Button x:Name="MaxPresetButton" Grid.Column="2" Style="{StaticResource CardButton}" Click="MaxPreset_Click" Margin="7,0,0,0" Padding="18,16">
+                                        <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="24"/></Grid.ColumnDefinitions>
+                                            <TextBlock Text="🚀" FontFamily="Segoe UI Emoji" FontSize="26" />
+                                            <Ellipse x:Name="MaxPresetDot" Grid.Column="1" Width="20" Height="20" Stroke="{DynamicResource BorderBrush}" StrokeThickness="1.5" />
+                                            <TextBlock Grid.Row="1" Text="Максимум" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,10,0,4" />
+                                            <TextBlock Grid.Row="2" Text="Boost включён&#x0a;всегда" FontSize="14" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
+                                        </Grid>
+                                    </Button>
+                                </Grid>
+
+                                <TextBlock Text="Состояние питания" Style="{StaticResource SectionTitle}" />
+                                <Grid Margin="0,0,0,2">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                    <Button x:Name="AcPowerButton" Grid.Column="0" Style="{StaticResource CardButton}" Click="AcPower_Click" Margin="0,0,7,0" Padding="18,17">
+                                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="44"/><ColumnDefinition Width="*"/><ColumnDefinition Width="20"/></Grid.ColumnDefinitions>
+                                            <TextBlock Text="🔌" FontFamily="Segoe UI Emoji" FontSize="24" VerticalAlignment="Center" />
+                                            <StackPanel Grid.Column="1"><TextBlock Text="От сети" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}"/><TextBlock x:Name="AcPowerText" Text="CPU Boost: проверка…" FontSize="14" Foreground="{DynamicResource MutedBrush}" Margin="0,5,0,0"/></StackPanel>
+                                            <TextBlock Grid.Column="2" Text="&#xE76C;" FontFamily="Segoe Fluent Icons" FontSize="18" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"/>
+                                        </Grid>
+                                    </Button>
+                                    <Button x:Name="DcPowerButton" Grid.Column="1" Style="{StaticResource CardButton}" Click="DcPower_Click" Margin="7,0,0,0" Padding="18,17">
+                                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="44"/><ColumnDefinition Width="*"/><ColumnDefinition Width="20"/></Grid.ColumnDefinitions>
+                                            <TextBlock Text="🔋" FontFamily="Segoe UI Emoji" FontSize="24" VerticalAlignment="Center" />
+                                            <StackPanel Grid.Column="1"><TextBlock Text="От батареи" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}"/><TextBlock x:Name="DcPowerText" Text="CPU Boost: проверка…" FontSize="14" Foreground="{DynamicResource MutedBrush}" Margin="0,5,0,0"/></StackPanel>
+                                            <TextBlock Grid.Column="2" Text="&#xE76C;" FontFamily="Segoe Fluent Icons" FontSize="18" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"/>
+                                        </Grid>
+                                    </Button>
+                                </Grid>
+
+                                <TextBlock Text="Текущие параметры" Style="{StaticResource SectionTitle}" />
+                                <Grid Margin="0,0,0,2">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Style="{StaticResource CardBorder}" Margin="0,0,5,0" Padding="14">
+                                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                            <TextBlock Text="&#xE950;" FontFamily="Segoe Fluent Icons" FontSize="21" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" Grid.RowSpan="2"/>
+                                            <TextBlock Grid.Column="1" Text="Загрузка ЦП" FontSize="13" Foreground="{DynamicResource MutedBrush}"/>
+                                            <TextBlock x:Name="LoadValue" Grid.Column="1" Grid.Row="1" Text="—" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,4,0,0"/>
+                                            <ProgressBar x:Name="LoadBar" Grid.Row="2" Grid.ColumnSpan="2" Height="6" Minimum="0" Maximum="100" Value="0" Margin="0,12,0,0" Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource CardAltBrush}" BorderThickness="0"/>
+                                        </Grid>
+                                    </Border>
+                                    <Border Grid.Column="1" Style="{StaticResource CardBorder}" Margin="5,0" Padding="14">
+                                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                            <TextBlock Text="&#xE9D9;" FontFamily="Segoe Fluent Icons" FontSize="21" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" Grid.RowSpan="2"/>
+                                            <TextBlock Grid.Column="1" Text="Частота" FontSize="13" Foreground="{DynamicResource MutedBrush}"/>
+                                            <TextBlock x:Name="FrequencyValue" Grid.Column="1" Grid.Row="1" Text="—" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,8,0,0"/>
+                                        </Grid>
+                                    </Border>
+                                    <Border Grid.Column="2" Style="{StaticResource CardBorder}" Margin="5,0" Padding="14">
+                                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                            <TextBlock Text="&#xE9CA;" FontFamily="Segoe Fluent Icons" FontSize="21" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" Grid.RowSpan="2"/>
+                                            <TextBlock Grid.Column="1" Text="Температура" FontSize="13" Foreground="{DynamicResource MutedBrush}"/>
+                                            <TextBlock x:Name="TemperatureValue" Grid.Column="1" Grid.Row="1" Text="—" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,8,0,0"/>
+                                        </Grid>
+                                    </Border>
+                                    <Border Grid.Column="3" Style="{StaticResource CardBorder}" Margin="5,0,0,0" Padding="14">
+                                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                            <TextBlock Text="⏻" FontFamily="Segoe UI Symbol" FontSize="24" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" Grid.RowSpan="2"/>
+                                            <TextBlock Grid.Column="1" Text="Питание" FontSize="13" Foreground="{DynamicResource MutedBrush}"/>
+                                            <TextBlock x:Name="PowerValue" Grid.Column="1" Grid.Row="1" Text="—" FontSize="19" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,9,0,0"/>
+                                        </Grid>
+                                    </Border>
+                                </Grid>
+
+                                <Border Style="{StaticResource CardBorder}" Padding="16" Margin="0,9,0,0">
+                                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="46"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <TextBlock Text="⏻" FontFamily="Segoe UI Symbol" FontSize="24" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"/>
+                                        <StackPanel Grid.Column="1"><TextBlock Text="Активная схема питания" FontSize="13" Foreground="{DynamicResource MutedBrush}"/><TextBlock x:Name="SchemeValue" Text="Определяется…" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,4,0,0"/></StackPanel>
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Style="{StaticResource FlatButton}" Content="Восстановить Windows" Click="RestoreWindows_Click" Margin="0,0,8,0" />
+                                            <Button Style="{StaticResource FlatButton}" Content="Изменить…" Click="OpenPowerSettings_Click" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+
+                                <Grid Margin="0,7,0,9">
+                                    <TextBlock Text="Последние события" Style="{StaticResource SectionTitle}" Margin="0,12,0,7" VerticalAlignment="Center" />
+                                    <Button Style="{StaticResource FlatButton}" Content="Все события" Click="ShowHistory_Click" HorizontalAlignment="Right" VerticalAlignment="Center" Padding="12,7" />
+                                </Grid>
+                                <Border Style="{StaticResource CardBorder}" Padding="9,4" Margin="0,0,0,10">
+                                    <ItemsControl x:Name="RecentEvents" ItemTemplate="{StaticResource EventTemplate}" />
+                                </Border>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </ContentControl>
+
+                    <Border Grid.Row="2" Background="{DynamicResource GoodSoftBrush}" BorderBrush="#CBEBD8" BorderThickness="1"
+                            CornerRadius="12" Margin="26,2,26,10" Padding="14,8">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse Width="20" Height="20" Fill="{DynamicResource GoodBrush}" Margin="0,0,10,0" />
+                            <TextBlock x:Name="FooterStatus" Text="Настройки готовы" FontSize="13" Foreground="{DynamicResource GoodBrush}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

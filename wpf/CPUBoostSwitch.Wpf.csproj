@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ApplicationIcon>..\cpu_boost.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>CPUBoostSwitch</AssemblyName>
+    <RootNamespace>CPUBoostSwitch</RootNamespace>
+    <Version>3.0.0</Version>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="..\assets\tray_off.ico" LogicalName="CPUBoostSwitch.tray_off.ico" />
+    <EmbeddedResource Include="..\assets\tray_on.ico" LogicalName="CPUBoostSwitch.tray_on.ico" />
+    <EmbeddedResource Include="..\assets\tray_auto.ico" LogicalName="CPUBoostSwitch.tray_auto.ico" />
+    <EmbeddedResource Include="..\assets\tray_error.ico" LogicalName="CPUBoostSwitch.tray_error.ico" />
+  </ItemGroup>
+</Project>

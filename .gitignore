@@ -1,7 +1,15 @@
-__pycache__/
-*.py[cod]
-.venv/
-build/
+# .NET / Visual Studio
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.rsuser
+*.cache
+
+# Build outputs
 dist/
-*.egg-info/
-*.spec
+Output/
+publish/
+build/
+*.log
