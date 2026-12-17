@@ -7,17 +7,50 @@ using System.Text.RegularExpressions;
 
 namespace CPUBoostSwitch;
 
+/// <summary>
+/// Чтение и запись режима CPU Boost (PERFBOOSTMODE). Основной путь — WinAPI из powrprof.dll:
+/// без запуска процессов и мгновенно. powercfg.exe остаётся запасным вариантом на случай,
+/// если вызов WinAPI вернёт ошибку.
+/// </summary>
 internal static class PowerControl
 {
     private const string SubProcessor = "54533251-82be-4824-96c1-47b60b740d00";
     private const string BoostMode = "be337238-0d82-4146-a960-4f3749d470c7";
     private const int CommandTimeoutMs = 8000;
+    private const uint ErrorSuccess = 0;
+    private const uint ErrorMoreData = 234;
+    private static readonly Guid SubProcessorGuid = new(SubProcessor);
+    private static readonly Guid BoostModeGuid = new(BoostMode);
     private static readonly Regex GuidPattern = new(@"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", RegexOptions.Compiled);
     private static readonly Regex HexPattern = new(@"0x([0-9a-fA-F]{8})", RegexOptions.Compiled);
     private static readonly Encoding OemEncoding = CreateOemEncoding();
 
     [DllImport("kernel32.dll")]
     private static extern uint GetOEMCP();
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr memory);
+
+    [DllImport("powrprof.dll", ExactSpelling = true)]
+    private static extern uint PowerGetActiveScheme(IntPtr userRootPowerKey, out IntPtr activePolicyGuid);
+
+    [DllImport("powrprof.dll", ExactSpelling = true)]
+    private static extern uint PowerSetActiveScheme(IntPtr userRootPowerKey, ref Guid schemeGuid);
+
+    [DllImport("powrprof.dll", ExactSpelling = true)]
+    private static extern uint PowerReadACValueIndex(IntPtr rootPowerKey, ref Guid schemeGuid, ref Guid subGroupGuid, ref Guid settingGuid, out uint value);
+
+    [DllImport("powrprof.dll", ExactSpelling = true)]
+    private static extern uint PowerReadDCValueIndex(IntPtr rootPowerKey, ref Guid schemeGuid, ref Guid subGroupGuid, ref Guid settingGuid, out uint value);
+
+    [DllImport("powrprof.dll", ExactSpelling = true)]
+    private static extern uint PowerWriteACValueIndex(IntPtr rootPowerKey, ref Guid schemeGuid, ref Guid subGroupGuid, ref Guid settingGuid, uint value);
+
+    [DllImport("powrprof.dll", ExactSpelling = true)]
+    private static extern uint PowerWriteDCValueIndex(IntPtr rootPowerKey, ref Guid schemeGuid, ref Guid subGroupGuid, ref Guid settingGuid, uint value);
+
+    [DllImport("powrprof.dll", ExactSpelling = true)]
+    private static extern uint PowerReadFriendlyName(IntPtr rootPowerKey, ref Guid schemeGuid, IntPtr subGroupGuid, IntPtr settingGuid, byte[]? buffer, ref uint bufferSize);
 
     private static Encoding CreateOemEncoding()
     {
@@ -28,6 +61,8 @@ internal static class PowerControl
 
     public static PowerScheme GetActiveScheme()
     {
+        if (TryGetActiveSchemeNative(out var native)) return native;
+
         var output = Run("powercfg.exe", "/getactivescheme");
         var guid = GuidPattern.Match(output).Value;
         if (guid.Length == 0) throw new InvalidOperationException("Windows не вернула активную схему питания: " + output.Trim());
@@ -37,6 +72,8 @@ internal static class PowerControl
 
     public static (int Ac, int Dc) ReadModes(string scheme)
     {
+        if (Guid.TryParse(scheme, out var schemeGuid) && TryReadModesNative(schemeGuid, out var native)) return native;
+
         var output = Run("powercfg.exe", $"/query {scheme} {SubProcessor} {BoostMode}");
         var values = HexPattern.Matches(output).Select(match => int.Parse(match.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToArray();
         if (values.Length < 2) throw new InvalidOperationException("Не удалось прочитать параметры CPU Boost из схемы питания.");
@@ -48,9 +85,7 @@ internal static class PowerControl
         var previous = ReadModes(scheme);
         try
         {
-            Run("powercfg.exe", $"/setacvalueindex {scheme} {SubProcessor} {BoostMode} {ac}");
-            Run("powercfg.exe", $"/setdcvalueindex {scheme} {SubProcessor} {BoostMode} {dc}");
-            Run("powercfg.exe", $"/setactive {scheme}");
+            WriteModes(scheme, ac, dc);
             var actual = ReadModes(scheme);
             if (actual != (ac, dc)) throw new InvalidOperationException($"Повторная проверка получила AC {actual.Ac} и DC {actual.Dc} вместо {ac} и {dc}.");
             return actual;
@@ -59,9 +94,7 @@ internal static class PowerControl
         {
             try
             {
-                Run("powercfg.exe", $"/setacvalueindex {scheme} {SubProcessor} {BoostMode} {previous.Ac}");
-                Run("powercfg.exe", $"/setdcvalueindex {scheme} {SubProcessor} {BoostMode} {previous.Dc}");
-                Run("powercfg.exe", $"/setactive {scheme}");
+                WriteModes(scheme, previous.Ac, previous.Dc);
                 if (ReadModes(scheme) != previous) throw new InvalidOperationException("Windows не подтвердила возврат предыдущих значений.");
             }
             catch (Exception rollback)
@@ -73,6 +106,74 @@ internal static class PowerControl
     }
 
     public static string OpenPowerSettingsUri => "ms-settings:powersleep";
+
+    private static void WriteModes(string scheme, int ac, int dc)
+    {
+        if (Guid.TryParse(scheme, out var schemeGuid) && TryWriteModesNative(schemeGuid, ac, dc)) return;
+
+        Run("powercfg.exe", $"/setacvalueindex {scheme} {SubProcessor} {BoostMode} {ac}");
+        Run("powercfg.exe", $"/setdcvalueindex {scheme} {SubProcessor} {BoostMode} {dc}");
+        Run("powercfg.exe", $"/setactive {scheme}");
+    }
+
+    private static bool TryGetActiveSchemeNative(out PowerScheme scheme)
+    {
+        scheme = null!;
+        try
+        {
+            if (PowerGetActiveScheme(IntPtr.Zero, out var pointer) != ErrorSuccess || pointer == IntPtr.Zero) return false;
+            Guid guid;
+            try { guid = Marshal.PtrToStructure<Guid>(pointer); }
+            finally { LocalFree(pointer); }
+            scheme = new PowerScheme(guid.ToString("D"), ReadFriendlyName(guid) ?? "Схема питания Windows");
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private static string? ReadFriendlyName(Guid schemeGuid)
+    {
+        try
+        {
+            uint size = 0;
+            var result = PowerReadFriendlyName(IntPtr.Zero, ref schemeGuid, IntPtr.Zero, IntPtr.Zero, null, ref size);
+            if ((result != ErrorSuccess && result != ErrorMoreData) || size == 0 || size > 4096) return null;
+            var buffer = new byte[size];
+            if (PowerReadFriendlyName(IntPtr.Zero, ref schemeGuid, IntPtr.Zero, IntPtr.Zero, buffer, ref size) != ErrorSuccess) return null;
+            var name = Encoding.Unicode.GetString(buffer, 0, (int)Math.Min(size, (uint)buffer.Length)).TrimEnd('\0').Trim();
+            return name.Length == 0 ? null : name;
+        }
+        catch { return null; }
+    }
+
+    private static bool TryReadModesNative(Guid schemeGuid, out (int Ac, int Dc) modes)
+    {
+        modes = default;
+        try
+        {
+            var subGroup = SubProcessorGuid;
+            var setting = BoostModeGuid;
+            if (PowerReadACValueIndex(IntPtr.Zero, ref schemeGuid, ref subGroup, ref setting, out var ac) != ErrorSuccess) return false;
+            if (PowerReadDCValueIndex(IntPtr.Zero, ref schemeGuid, ref subGroup, ref setting, out var dc) != ErrorSuccess) return false;
+            modes = ((int)ac, (int)dc);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private static bool TryWriteModesNative(Guid schemeGuid, int ac, int dc)
+    {
+        try
+        {
+            var subGroup = SubProcessorGuid;
+            var setting = BoostModeGuid;
+            if (PowerWriteACValueIndex(IntPtr.Zero, ref schemeGuid, ref subGroup, ref setting, (uint)ac) != ErrorSuccess) return false;
+            if (PowerWriteDCValueIndex(IntPtr.Zero, ref schemeGuid, ref subGroup, ref setting, (uint)dc) != ErrorSuccess) return false;
+            // Повторная активация схемы применяет новые значения сразу.
+            return PowerSetActiveScheme(IntPtr.Zero, ref schemeGuid) == ErrorSuccess;
+        }
+        catch { return false; }
+    }
 
     private static string Run(string executable, string arguments)
     {
@@ -103,7 +204,6 @@ internal static class PowerControl
             throw new TimeoutException($"Команда {executable} выполнялась слишком долго.");
         }
 
-        // Дожидаемся, пока потоки дочитаются до конца после выхода процесса.
         process.WaitForExit();
         var stdout = stdoutTask.GetAwaiter().GetResult();
         var stderr = stderrTask.GetAwaiter().GetResult();
@@ -125,6 +225,12 @@ internal sealed class TelemetryService
     private static bool _thermalUnsupported;
     private static bool _performanceUnsupported;
     private static (double? FrequencyMhz, double? TemperatureC) _lastWmi;
+
+    /// <summary>Использовать точные датчики (LibreHardwareMonitor + PawnIO), если они доступны.</summary>
+    public static volatile bool PreferPreciseSensors = true;
+
+    /// <summary>Откуда взята последняя температура: «CPU Package», «ACPI» и т. п.</summary>
+    public static string? LastTemperatureSource { get; private set; }
 
     private static readonly ObjectQuery CpuQuery =
         new("SELECT CurrentClockSpeed, MaxClockSpeed FROM Win32_Processor");
@@ -160,7 +266,7 @@ internal sealed class TelemetryService
         var load = ReadLoad();
         var onAc = ReadOnAc();
         var (frequency, temperature) = await Task.Run(ReadWmi).ConfigureAwait(false);
-        return new CpuTelemetry(load, frequency, temperature, onAc);
+        return new CpuTelemetry(load, frequency, temperature, onAc, LastTemperatureSource);
     }
 
     /// <summary>Источник питания без WMI и без внешних процессов.</summary>
@@ -181,6 +287,22 @@ internal sealed class TelemetryService
             return _lastWmi;
         }
         finally { Monitor.Exit(WmiLock); }
+    }
+
+    private static double? ReadTemperature()
+    {
+        if (PreferPreciseSensors)
+        {
+            var (precise, sensor) = SensorService.ReadCpuTemperature();
+            if (precise is not null)
+            {
+                LastTemperatureSource = sensor;
+                return precise;
+            }
+        }
+        var acpi = ReadAcpiTemperature();
+        LastTemperatureSource = acpi is null ? null : "ACPI";
+        return acpi;
     }
 
     private static double? ReadFrequency()
@@ -254,7 +376,7 @@ internal sealed class TelemetryService
         }
     }
 
-    private static double? ReadTemperature()
+    private static double? ReadAcpiTemperature()
     {
         if (_thermalUnsupported) return null;
         try
