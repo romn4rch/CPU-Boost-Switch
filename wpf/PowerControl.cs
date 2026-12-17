@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Management;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace CPUBoostSwitch;
@@ -105,9 +105,19 @@ internal static class PowerControl
 
 internal sealed class TelemetryService
 {
-    private const uint SnapshotProcesses = 0x00000002;
     private static readonly object TimesLock = new();
     private static (ulong Idle, ulong Kernel, ulong User)? _previousTimes;
+
+    private static readonly object WmiLock = new();
+    private static ManagementScope? _cimScope;
+    private static ManagementScope? _wmiScope;
+    private static bool _thermalUnsupported;
+    private static (double? FrequencyMhz, double? TemperatureC) _lastWmi;
+
+    private static readonly ObjectQuery CpuQuery =
+        new("SELECT CurrentClockSpeed FROM Win32_Processor");
+    private static readonly ObjectQuery ThermalQuery =
+        new("SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature");
 
     [StructLayout(LayoutKind.Sequential)]
     private struct FileTime { public uint Low; public uint High; }
@@ -139,51 +149,89 @@ internal sealed class TelemetryService
 
     public static (double? FrequencyMhz, double? TemperatureC) ReadWmi()
     {
-        const string script = @"
-$ErrorActionPreference = 'SilentlyContinue'
-$cpu = @(Get-CimInstance -ClassName Win32_Processor)
-$mhz = $null
-if ($cpu.Count -gt 0) { $n = ($cpu | Measure-Object -Property CurrentClockSpeed -Average).Average; if ($n -gt 0) { $mhz = [Math]::Round($n, 0) } }
-$temp = $null
-$z = @(Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature)
-$v = @($z | ForEach-Object { [double]$_.CurrentTemperature / 10 - 273.15 } | Where-Object { $_ -ge 0 -and $_ -le 120 })
-if ($v.Count -gt 0) { $temp = [Math]::Round(($v | Measure-Object -Average).Average, 1) }
-[PSCustomObject]@{MHz=$mhz;TempC=$temp} | ConvertTo-Json -Compress
-";
+        // Если предыдущий опрос ещё идёт (тики по 500 мс), не ставим запросы в очередь,
+        // а возвращаем последние известные значения.
+        if (!Monitor.TryEnter(WmiLock)) return _lastWmi;
         try
         {
-            using var process = new Process
-            {
-                StartInfo = new ProcessStartInfo
-                {
-                    FileName = "powershell.exe",
-                    Arguments = "-NoProfile -NonInteractive -Command \"" + script + "\"",
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    StandardOutputEncoding = Encoding.UTF8,
-                }
-            };
-            process.Start();
-            var output = process.StandardOutput.ReadToEnd();
-            if (!process.WaitForExit(7000)) { process.Kill(true); return (null, null); }
-            var line = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
-            if (string.IsNullOrWhiteSpace(line)) return (null, null);
-            using var json = JsonDocument.Parse(line);
-            var root = json.RootElement;
-            double? mhz = ReadNumber(root, "MHz");
-            double? temp = ReadNumber(root, "TempC");
-            return (mhz, temp);
+            _lastWmi = (ReadFrequency(), ReadTemperature());
+            return _lastWmi;
         }
-        catch { return (null, null); }
+        finally { Monitor.Exit(WmiLock); }
     }
 
-    private static double? ReadNumber(JsonElement root, string key)
+    private static double? ReadFrequency()
     {
-        if (!root.TryGetProperty(key, out var value) || value.ValueKind == JsonValueKind.Null) return null;
-        if (value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var number)) return number;
-        return double.TryParse(value.ToString(), NumberStyles.Any, CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
+        try
+        {
+            _cimScope ??= Connect(@"\\.\root\cimv2");
+            using var searcher = new ManagementObjectSearcher(_cimScope, CpuQuery);
+            using var results = searcher.Get();
+
+            double sum = 0; int count = 0;
+            foreach (ManagementBaseObject item in results)
+            {
+                using (item)
+                {
+                    if (item["CurrentClockSpeed"] is { } raw)
+                    {
+                        var mhz = Convert.ToDouble(raw, CultureInfo.InvariantCulture);
+                        if (mhz > 0) { sum += mhz; count++; }
+                    }
+                }
+            }
+            return count > 0 ? Math.Round(sum / count, 0) : null;
+        }
+        catch
+        {
+            _cimScope = null; // переподключимся на следующем тике
+            return null;
+        }
+    }
+
+    private static double? ReadTemperature()
+    {
+        if (_thermalUnsupported) return null;
+        try
+        {
+            _wmiScope ??= Connect(@"\\.\root\wmi");
+            using var searcher = new ManagementObjectSearcher(_wmiScope, ThermalQuery);
+            using var results = searcher.Get();
+
+            double sum = 0; int count = 0;
+            foreach (ManagementBaseObject item in results)
+            {
+                using (item)
+                {
+                    if (item["CurrentTemperature"] is { } raw)
+                    {
+                        // Значение в десятых долях кельвина
+                        var celsius = Convert.ToDouble(raw, CultureInfo.InvariantCulture) / 10d - 273.15;
+                        if (celsius is >= 0 and <= 120) { sum += celsius; count++; }
+                    }
+                }
+            }
+            return count > 0 ? Math.Round(sum / count, 1) : null;
+        }
+        catch (ManagementException e) when (e.ErrorCode is ManagementStatus.NotSupported
+                                                        or ManagementStatus.InvalidClass
+                                                        or ManagementStatus.InvalidNamespace)
+        {
+            _thermalUnsupported = true; // датчика нет: больше не опрашиваем
+            return null;
+        }
+        catch
+        {
+            _wmiScope = null;
+            return null;
+        }
+    }
+
+    private static ManagementScope Connect(string path)
+    {
+        var scope = new ManagementScope(path);
+        scope.Connect();
+        return scope;
     }
 
     private static double? ReadLoad()
