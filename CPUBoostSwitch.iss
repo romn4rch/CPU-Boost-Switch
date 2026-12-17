@@ -10,14 +10,14 @@
 ; Unique ID of the app. Do not change it between versions.
 AppId={{28BE444C-0627-4B82-9A7D-F12A50F1FAB5}
 AppName=CPU Boost Switch
-AppVersion=3.0.0
+AppVersion=3.0.1
 AppPublisher=CPU Boost Switch
 DefaultDirName={autopf}\CPU Boost Switch
 DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\CPUBoostSwitch.exe
 SetupIconFile=cpu_boost.ico
 OutputDir=Output
-OutputBaseFilename=CPUBoostSwitch_Setup_3.0.0
+OutputBaseFilename=CPUBoostSwitch_Setup_3.0.1
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
