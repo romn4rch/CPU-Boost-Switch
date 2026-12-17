@@ -15,6 +15,15 @@ internal sealed class AppSettings
         "video.ui", "microsoft.media.player", "powerpnt", "explorer", "applicationframehost",
     };
 
+    /// <summary>Горячие клавиши по умолчанию. Пустая строка в настройках — действие без горячей клавиши.</summary>
+    public static readonly IReadOnlyDictionary<string, string> DefaultHotkeys = new Dictionary<string, string>
+    {
+        ["eco"] = "Ctrl+Alt+1",
+        ["balance"] = "Ctrl+Alt+2",
+        ["max"] = "Ctrl+Alt+3",
+        ["toggle"] = "Ctrl+Alt+B",
+    };
+
     [JsonPropertyName("themeMode")] public string ThemeMode { get; set; } = "light";
     [JsonPropertyName("useWindowsAccent")] public bool UseWindowsAccent { get; set; }
     [JsonPropertyName("backup")] public Dictionary<string, PowerSnapshot> Backup { get; set; } = new();
@@ -49,7 +58,10 @@ internal sealed class AppSettings
     [JsonPropertyName("cooling_balance")] public string CoolingBalance { get; set; } = "keep";
     [JsonPropertyName("cooling_max")] public string CoolingMax { get; set; } = "keep";
     [JsonPropertyName("hotkeys_enabled")] public bool HotkeysEnabled { get; set; } = true;
+    [JsonPropertyName("hotkeys")] public Dictionary<string, string> Hotkeys { get; set; } = new(DefaultHotkeys);
     [JsonPropertyName("osd_enabled")] public bool OsdEnabled { get; set; } = true;
+    [JsonPropertyName("osd_corner")] public string OsdCorner { get; set; } = "bottom-right";
+    [JsonPropertyName("osd_duration")] public double OsdDuration { get; set; } = 1.5;
     [JsonPropertyName("sensor_source")] public string SensorSource { get; set; } = "precise";
     [JsonPropertyName("check_updates")] public bool CheckUpdates { get; set; } = true;
     [JsonPropertyName("last_update_check")] public string LastUpdateCheck { get; set; } = "";
@@ -64,10 +76,21 @@ internal sealed class AppSettings
         if (AutoAcProfile is not ("eco" or "balance" or "max")) AutoAcProfile = "max";
         if (AutoDcProfile is not ("eco" or "balance" or "max")) AutoDcProfile = "eco";
         if (SensorSource is not ("precise" or "acpi")) SensorSource = "precise";
+        if (OsdCorner is not ("top-left" or "top-right" or "bottom-left" or "bottom-right")) OsdCorner = "bottom-right";
+        OsdDuration = double.IsFinite(OsdDuration) ? Math.Clamp(Math.Round(OsdDuration * 2) / 2, 1, 3) : 1.5;
         if (!double.IsFinite(ThermalLimit) || ThermalLimit is < 60 or > 105) ThermalLimit = 85;
         if (!double.IsFinite(ThermalRestore) || ThermalRestore < 50 || ThermalRestore >= ThermalLimit)
             ThermalRestore = Math.Max(50, ThermalLimit - 10);
         LastUpdateCheck ??= "";
+
+        // Горячие клавиши: только известные действия; недостающие заполняются значениями по умолчанию.
+        var hotkeys = new Dictionary<string, string>();
+        foreach (var (action, fallback) in DefaultHotkeys)
+        {
+            var value = Hotkeys is not null && Hotkeys.TryGetValue(action, out var stored) ? stored ?? "" : fallback;
+            hotkeys[action] = value.Length == 0 || HotkeyGesture.TryParse(value, out _) ? value : fallback;
+        }
+        Hotkeys = hotkeys;
 
         // Миграция 3.1 → 3.2: одна игра переходит в список, старое поле очищается при следующем сохранении.
         GamePaths ??= new List<string>();
@@ -207,6 +230,37 @@ internal sealed class SettingsStore
             App.WriteCrashLog("Settings save", error);
             return false;
         }
+    }
+
+    /// <summary>
+    /// Экспорт для переноса на другой ПК. Без данных, привязанных к этому компьютеру: исходных
+    /// значений схем питания (по GUID), незавершённых переопределений и журнала.
+    /// </summary>
+    public void Export(AppSettings settings, string path)
+    {
+        var copy = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(settings, JsonOptions), JsonOptions)
+                   ?? throw new InvalidOperationException("Не удалось подготовить настройки к экспорту.");
+        copy.Backup = new Dictionary<string, PowerSnapshot>();
+        copy.ThermalOverrides = new Dictionary<string, PowerSnapshot>();
+        copy.GameOverride = null;
+        copy.History = new List<HistoryEntry>();
+        copy.LastUpdateCheck = "";
+        File.WriteAllText(path, JsonSerializer.Serialize(copy, JsonOptions));
+    }
+
+    /// <summary>Читает файл экспорта и проверяет, что это настройки CPU Boost Switch.</summary>
+    public AppSettings ReadImport(string path)
+    {
+        var json = File.ReadAllText(path);
+        using (var document = JsonDocument.Parse(json))
+        {
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !(root.TryGetProperty("last_preset", out _) || root.TryGetProperty("auto_power", out _)))
+                throw new InvalidDataException("Файл не похож на настройки CPU Boost Switch.");
+        }
+        return JsonSerializer.Deserialize<AppSettings>(json, JsonOptions)
+               ?? throw new InvalidDataException("Файл не содержит настроек CPU Boost Switch.");
     }
 }
 
