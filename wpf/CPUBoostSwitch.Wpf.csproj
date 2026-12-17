@@ -12,10 +12,12 @@
     <AssemblyName>CPUBoostSwitch</AssemblyName>
     <RootNamespace>CPUBoostSwitch</RootNamespace>
     <!-- Единственный источник версии: build_exe.bat, CI и релиз берут её отсюда -->
-    <Version>3.1.0</Version>
+    <Version>3.2.0</Version>
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>true</SelfContained>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <!-- Переводы лежат во встроенных JSON, отдельные сборки ресурсов не нужны -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
   <ItemGroup>
     <!-- Плавающая версия 10.0.*: не ниже той, что требует LibreHardwareMonitorLib -->
@@ -28,5 +30,8 @@
     <EmbeddedResource Include="..\assets\tray_on.ico" LogicalName="CPUBoostSwitch.tray_on.ico" />
     <EmbeddedResource Include="..\assets\tray_auto.ico" LogicalName="CPUBoostSwitch.tray_auto.ico" />
     <EmbeddedResource Include="..\assets\tray_error.ico" LogicalName="CPUBoostSwitch.tray_error.ico" />
+    <!-- Переводы интерфейса: Localization/Strings.<culture>.json.
+         WithCulture=false: иначе MSBuild по суффиксу ru-RU унесёт файл в сателлитную сборку. -->
+    <EmbeddedResource Include="Localization\Strings.*.json" LogicalName="CPUBoostSwitch.Localization.%(Filename)%(Extension)" WithCulture="false" />
   </ItemGroup>
 </Project>

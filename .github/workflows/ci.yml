@@ -17,22 +17,30 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - name: Check translations
+        shell: pwsh
+        run: |
+          pwsh tools/check-translations.ps1 2>&1 | Tee-Object -FilePath translations.log
+          exit $LASTEXITCODE
       - name: Build
         shell: pwsh
         run: |
           dotnet build wpf/CPUBoostSwitch.Wpf.csproj -c Release 2>&1 | Tee-Object -FilePath build.log
           exit $LASTEXITCODE
-      - name: Report build errors to the pull request
+      - name: Report errors to the pull request
         if: failure() && github.event_name == 'pull_request'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $errors = @()
+          if (Test-Path translations.log) {
+            $errors += Select-String -Path translations.log -Pattern '::error' | ForEach-Object { $_.Line.Trim() } | Select-Object -First 30
+          }
           if (Test-Path build.log) {
-            $errors = Select-String -Path build.log -Pattern ': error ' | ForEach-Object { $_.Line.Trim() } | Select-Object -Unique -First 30
+            $errors += Select-String -Path build.log -Pattern ': error ' | ForEach-Object { $_.Line.Trim() } | Select-Object -Unique -First 30
             if (-not $errors) { $errors = Get-Content build.log -Tail 40 }
           }
           $fence = ([string][char]96) * 3
-          $body = "### CI build failed`n`n$fence" + "text`n" + ($errors -join "`n") + "`n$fence"
+          $body = "### CI failed`n`n$fence" + "text`n" + ($errors -join "`n") + "`n$fence"
           gh pr comment ${{ github.event.pull_request.number }} --body $body
