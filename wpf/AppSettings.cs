@@ -7,6 +7,14 @@ namespace CPUBoostSwitch;
 
 internal sealed class AppSettings
 {
+    /// <summary>Процессы, которые не включают «Максимум» в полноэкранном режиме: браузеры, плееры, презентации.</summary>
+    public static readonly string[] DefaultFullscreenExclusions =
+    {
+        "chrome", "msedge", "firefox", "opera", "brave", "browser", "yandex", "vivaldi",
+        "vlc", "mpv", "mpc-hc", "mpc-hc64", "mpc-be64", "potplayermini64", "wmplayer",
+        "video.ui", "microsoft.media.player", "powerpnt", "explorer", "applicationframehost",
+    };
+
     [JsonPropertyName("themeMode")] public string ThemeMode { get; set; } = "light";
     [JsonPropertyName("useWindowsAccent")] public bool UseWindowsAccent { get; set; }
     [JsonPropertyName("backup")] public Dictionary<string, PowerSnapshot> Backup { get; set; } = new();
@@ -16,6 +24,8 @@ internal sealed class AppSettings
     [JsonPropertyName("auto_power")] public bool AutoPower { get; set; }
     [JsonPropertyName("thermal_enabled")] public bool ThermalEnabled { get; set; }
     [JsonPropertyName("thermal_limit")] public double ThermalLimit { get; set; } = 85;
+    /// <summary>Порог возврата Boost после остывания (гистерезис). 0 — ещё не задан, берётся порог − 10 °C.</summary>
+    [JsonPropertyName("thermal_restore")] public double ThermalRestore { get; set; }
     [JsonPropertyName("thermal_overrides")] public Dictionary<string, PowerSnapshot> ThermalOverrides { get; set; } = new();
     [JsonPropertyName("apply_startup")] public bool ApplyStartup { get; set; }
     [JsonPropertyName("start_minimized")] public bool StartMinimized { get; set; }
@@ -24,8 +34,20 @@ internal sealed class AppSettings
     [JsonPropertyName("auto_ac_profile")] public string AutoAcProfile { get; set; } = "max";
     [JsonPropertyName("auto_dc_profile")] public string AutoDcProfile { get; set; } = "eco";
     [JsonPropertyName("game_enabled")] public bool GameEnabled { get; set; }
-    [JsonPropertyName("game_path")] public string GamePath { get; set; } = "";
+    [JsonPropertyName("game_paths")] public List<string> GamePaths { get; set; } = new();
+    /// <summary>Устаревшее поле 3.1 (одна игра). Переносится в GamePaths и больше не сохраняется.</summary>
+    [JsonPropertyName("game_path")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? GamePath { get; set; }
     [JsonPropertyName("game_override")] public GameSnapshot? GameOverride { get; set; }
+    [JsonPropertyName("fullscreen_auto")] public bool FullscreenAuto { get; set; }
+    [JsonPropertyName("fullscreen_exclusions")] public List<string> FullscreenExclusions { get; set; } = new(DefaultFullscreenExclusions);
+    [JsonPropertyName("return_delay")] public int ReturnDelaySeconds { get; set; } = 5;
+    [JsonPropertyName("eco_max_state_ac")] public int EcoMaxStateAc { get; set; } = 100;
+    [JsonPropertyName("eco_max_state_dc")] public int EcoMaxStateDc { get; set; } = 100;
+    [JsonPropertyName("cooling_eco")] public string CoolingEco { get; set; } = "keep";
+    [JsonPropertyName("cooling_balance")] public string CoolingBalance { get; set; } = "keep";
+    [JsonPropertyName("cooling_max")] public string CoolingMax { get; set; } = "keep";
     [JsonPropertyName("hotkeys_enabled")] public bool HotkeysEnabled { get; set; } = true;
     [JsonPropertyName("osd_enabled")] public bool OsdEnabled { get; set; } = true;
     [JsonPropertyName("sensor_source")] public string SensorSource { get; set; } = "precise";
@@ -43,8 +65,34 @@ internal sealed class AppSettings
         if (AutoDcProfile is not ("eco" or "balance" or "max")) AutoDcProfile = "eco";
         if (SensorSource is not ("precise" or "acpi")) SensorSource = "precise";
         if (!double.IsFinite(ThermalLimit) || ThermalLimit is < 60 or > 105) ThermalLimit = 85;
-        GamePath ??= "";
+        if (!double.IsFinite(ThermalRestore) || ThermalRestore < 50 || ThermalRestore >= ThermalLimit)
+            ThermalRestore = Math.Max(50, ThermalLimit - 10);
         LastUpdateCheck ??= "";
+
+        // Миграция 3.1 → 3.2: одна игра переходит в список, старое поле очищается при следующем сохранении.
+        GamePaths ??= new List<string>();
+        if (GamePaths.Count == 0 && !string.IsNullOrWhiteSpace(GamePath)) GamePaths.Add(GamePath);
+        GamePath = null;
+        GamePaths = GamePaths
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .Select(path => path.Trim().Trim('"'))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        FullscreenExclusions ??= new List<string>(DefaultFullscreenExclusions);
+        FullscreenExclusions = FullscreenExclusions
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Select(FullscreenWatcher.NormalizeName)
+            .Where(name => name.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        ReturnDelaySeconds = Math.Clamp(ReturnDelaySeconds, 0, 30);
+        EcoMaxStateAc = Math.Clamp(EcoMaxStateAc, 5, 100);
+        EcoMaxStateDc = Math.Clamp(EcoMaxStateDc, 5, 100);
+        CoolingEco = NormalizeCooling(CoolingEco);
+        CoolingBalance = NormalizeCooling(CoolingBalance);
+        CoolingMax = NormalizeCooling(CoolingMax);
+
         Backup ??= new Dictionary<string, PowerSnapshot>();
         ThermalOverrides ??= new Dictionary<string, PowerSnapshot>();
         History ??= new List<HistoryEntry>();
@@ -54,6 +102,8 @@ internal sealed class AppSettings
         EventItems.Clear();
         foreach (var entry in History.TakeLast(100).Reverse()) EventItems.Add(entry);
     }
+
+    private static string NormalizeCooling(string? value) => value is "active" or "passive" ? value : "keep";
 
     public void AddEvent(string text, string color = "blue")
     {
@@ -166,11 +216,26 @@ internal class PowerSnapshot
     [JsonPropertyName("ac")] public int Ac { get; set; }
     [JsonPropertyName("dc")] public int Dc { get; set; }
     [JsonPropertyName("saved_at")] public string SavedAt { get; set; } = "";
+    [JsonPropertyName("throttle_ac")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? ThrottleAc { get; set; }
+    [JsonPropertyName("throttle_dc")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? ThrottleDc { get; set; }
+    [JsonPropertyName("cooling_ac")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? CoolingAc { get; set; }
+    [JsonPropertyName("cooling_dc")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? CoolingDc { get; set; }
+
+    [JsonIgnore] public PowerExtras Extras => new(ThrottleAc, ThrottleDc, CoolingAc, CoolingDc);
+
+    public void SetExtras(PowerExtras? extras)
+    {
+        ThrottleAc = extras?.ThrottleAc;
+        ThrottleDc = extras?.ThrottleDc;
+        CoolingAc = extras?.CoolingAc;
+        CoolingDc = extras?.CoolingDc;
+    }
 }
 
 internal sealed class GameSnapshot : PowerSnapshot
 {
     [JsonPropertyName("scheme")] public string Scheme { get; set; } = "";
+    [JsonPropertyName("game")] public string Game { get; set; } = "";
 }
 
 internal sealed class HistoryEntry
@@ -185,6 +250,16 @@ internal sealed class HistoryEntry
         "yellow" => new SolidColorBrush(Color.FromRgb(198, 121, 18)),
         _ => new SolidColorBrush(Color.FromRgb(8, 120, 232)),
     };
+}
+
+/// <summary>
+/// Дополнительные параметры схемы: максимальное состояние процессора (PROCTHROTTLEMAX, %) и
+/// политика охлаждения (SYSCOOLPOL: 0 — пассивная, 1 — активная). null — не менять / неизвестно.
+/// </summary>
+internal sealed record PowerExtras(int? ThrottleAc, int? ThrottleDc, int? CoolingAc, int? CoolingDc)
+{
+    public static readonly PowerExtras None = new(null, null, null, null);
+    public bool IsEmpty => ThrottleAc is null && ThrottleDc is null && CoolingAc is null && CoolingDc is null;
 }
 
 internal sealed record PowerScheme(string Guid, string Name);
