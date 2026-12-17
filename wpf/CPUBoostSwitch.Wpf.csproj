@@ -12,13 +12,16 @@
     <AssemblyName>CPUBoostSwitch</AssemblyName>
     <RootNamespace>CPUBoostSwitch</RootNamespace>
     <!-- Единственный источник версии: build_exe.bat, CI и релиз берут её отсюда -->
-    <Version>3.0.2</Version>
+    <Version>3.1.0</Version>
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>true</SelfContained>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="System.Management" Version="10.0.0" />
+    <!-- Плавающая версия 10.0.*: не ниже той, что требует LibreHardwareMonitorLib -->
+    <PackageReference Include="System.Management" Version="10.0.*" />
+    <!-- 0.9.5+ использует подписанный драйвер PawnIO вместо WinRing0 -->
+    <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="..\assets\tray_off.ico" LogicalName="CPUBoostSwitch.tray_off.ico" />
