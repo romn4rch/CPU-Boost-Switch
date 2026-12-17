@@ -12,7 +12,7 @@
     <AssemblyName>CPUBoostSwitch</AssemblyName>
     <RootNamespace>CPUBoostSwitch</RootNamespace>
     <!-- Единственный источник версии: build_exe.bat, CI и релиз берут её отсюда -->
-    <Version>3.2.0</Version>
+    <Version>3.2.1</Version>
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>true</SelfContained>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
@@ -28,7 +28,12 @@
     <EmbeddedResource Include="..\assets\tray_on.ico" LogicalName="CPUBoostSwitch.tray_on.ico" />
     <EmbeddedResource Include="..\assets\tray_auto.ico" LogicalName="CPUBoostSwitch.tray_auto.ico" />
     <EmbeddedResource Include="..\assets\tray_error.ico" LogicalName="CPUBoostSwitch.tray_error.ico" />
-    <!-- Таблицы перевода: Localization/Strings.<культура>.json → CPUBoostSwitch.Localization.Strings.<культура>.json -->
-    <EmbeddedResource Include="Localization\Strings.*.json" LogicalName="CPUBoostSwitch.Localization.%(Filename)%(Extension)" />
+    <!--
+      Таблицы перевода: Localization/Strings.<культура>.json → CPUBoostSwitch.Localization.Strings.<культура>.json.
+      WithCulture=false обязателен: иначе MSBuild (AssignCulture) видит «en-US» в имени файла
+      и уносит ресурс в сателлитную сборку en-US\CPUBoostSwitch.resources.dll, а не в сам exe —
+      именно так в 3.2.0 пропал английский язык.
+    -->
+    <EmbeddedResource Include="Localization\Strings.*.json" WithCulture="false" LogicalName="CPUBoostSwitch.Localization.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
