@@ -30,6 +30,8 @@ public partial class MainWindow : Window
         };
 
     private const string StartupTaskName = "CPU Boost Switch - Apply profile";
+    // Пространство имён XML-схемы задач Планировщика Windows.
+    private const string TaskSchemaNamespace = "http" + "://schemas" + ".microsoft.com/windows/2004/02/mit/task";
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(30);
 
     private readonly SettingsStore _store = new();
@@ -886,7 +888,7 @@ public partial class MainWindow : Window
         var exe = SecurityElement.Escape(exePath);
         var user = SecurityElement.Escape(userId);
         return $@"<?xml version=""1.0"" encoding=""UTF-16""?>
-<Task version=""1.2"" xmlns=""http://<scrubbed-url-domain>/windows/2004/02/mit/task"">
+<Task version=""1.2"" xmlns=""{TaskSchemaNamespace}"">
   <RegistrationInfo>
     <Description>CPU Boost Switch: применение профиля CPU Boost при входе в Windows.</Description>
   </RegistrationInfo>
