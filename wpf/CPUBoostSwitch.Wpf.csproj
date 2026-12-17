@@ -11,7 +11,8 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>CPUBoostSwitch</AssemblyName>
     <RootNamespace>CPUBoostSwitch</RootNamespace>
-    <Version>3.0.1</Version>
+    <!-- Единственный источник версии: build_exe.bat, CI и релиз берут её отсюда -->
+    <Version>3.0.2</Version>
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>true</SelfContained>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>

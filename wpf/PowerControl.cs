@@ -123,10 +123,15 @@ internal sealed class TelemetryService
     private static ManagementScope? _cimScope;
     private static ManagementScope? _wmiScope;
     private static bool _thermalUnsupported;
+    private static bool _performanceUnsupported;
     private static (double? FrequencyMhz, double? TemperatureC) _lastWmi;
 
     private static readonly ObjectQuery CpuQuery =
-        new("SELECT CurrentClockSpeed FROM Win32_Processor");
+        new("SELECT CurrentClockSpeed, MaxClockSpeed FROM Win32_Processor");
+    // «% Processor Performance» — тот же счётчик, по которому диспетчер задач считает
+    // реальную частоту с учётом Boost. Имена WMI-классов не локализуются.
+    private static readonly ObjectQuery PerformanceQuery =
+        new("SELECT PercentProcessorPerformance FROM Win32_PerfFormattedData_Counters_ProcessorInformation WHERE Name='_Total'");
     private static readonly ObjectQuery ThermalQuery =
         new("SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature");
 
@@ -153,9 +158,16 @@ internal sealed class TelemetryService
     public static async Task<CpuTelemetry> ReadAsync()
     {
         var load = ReadLoad();
-        var onAc = GetSystemPowerStatus(out var power) ? power.AcLineStatus switch { 0 => false, 1 => true, _ => (bool?)null } : null;
+        var onAc = ReadOnAc();
         var (frequency, temperature) = await Task.Run(ReadWmi).ConfigureAwait(false);
         return new CpuTelemetry(load, frequency, temperature, onAc);
+    }
+
+    /// <summary>Источник питания без WMI и без внешних процессов.</summary>
+    public static bool? ReadOnAc()
+    {
+        if (!GetSystemPowerStatus(out var power)) return null;
+        return power.AcLineStatus switch { 0 => false, 1 => true, _ => null };
     }
 
     public static (double? FrequencyMhz, double? TemperatureC) ReadWmi()
@@ -176,26 +188,68 @@ internal sealed class TelemetryService
         try
         {
             _cimScope ??= Connect(@"\\.\root\cimv2");
-            using var searcher = new ManagementObjectSearcher(_cimScope, CpuQuery);
-            using var results = searcher.Get();
-
-            double sum = 0; int count = 0;
-            foreach (ManagementBaseObject item in results)
+            double currentSum = 0, maxSum = 0;
+            int currentCount = 0, maxCount = 0;
+            using (var searcher = new ManagementObjectSearcher(_cimScope, CpuQuery))
+            using (var results = searcher.Get())
             {
-                using (item)
+                foreach (ManagementBaseObject item in results)
                 {
-                    if (item["CurrentClockSpeed"] is { } raw)
+                    using (item)
                     {
-                        var mhz = Convert.ToDouble(raw, CultureInfo.InvariantCulture);
-                        if (mhz > 0) { sum += mhz; count++; }
+                        if (item["CurrentClockSpeed"] is { } current)
+                        {
+                            var mhz = Convert.ToDouble(current, CultureInfo.InvariantCulture);
+                            if (mhz > 0) { currentSum += mhz; currentCount++; }
+                        }
+                        if (item["MaxClockSpeed"] is { } max)
+                        {
+                            var mhz = Convert.ToDouble(max, CultureInfo.InvariantCulture);
+                            if (mhz > 0) { maxSum += mhz; maxCount++; }
+                        }
                     }
                 }
             }
-            return count > 0 ? Math.Round(sum / count, 0) : null;
+
+            // CurrentClockSpeed на многих ПК всегда равен базовой частоте и не показывает Boost.
+            // Реальная частота = базовая × «% Processor Performance» / 100.
+            if (maxCount > 0 && ReadProcessorPerformance() is double percent && percent > 0)
+                return Math.Round(maxSum / maxCount * percent / 100d, 0);
+            return currentCount > 0 ? Math.Round(currentSum / currentCount, 0) : null;
         }
         catch
         {
             _cimScope = null; // переподключимся на следующем тике
+            return null;
+        }
+    }
+
+    private static double? ReadProcessorPerformance()
+    {
+        if (_performanceUnsupported || _cimScope is null) return null;
+        try
+        {
+            using var searcher = new ManagementObjectSearcher(_cimScope, PerformanceQuery);
+            using var results = searcher.Get();
+            foreach (ManagementBaseObject item in results)
+            {
+                using (item)
+                {
+                    if (item["PercentProcessorPerformance"] is { } raw)
+                        return Convert.ToDouble(raw, CultureInfo.InvariantCulture);
+                }
+            }
+            return null;
+        }
+        catch (ManagementException e) when (e.ErrorCode is ManagementStatus.NotSupported
+                                                        or ManagementStatus.InvalidClass
+                                                        or ManagementStatus.InvalidQuery)
+        {
+            _performanceUnsupported = true; // счётчика нет: используем CurrentClockSpeed
+            return null;
+        }
+        catch
+        {
             return null;
         }
     }
