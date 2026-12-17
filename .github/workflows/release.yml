@@ -1,10 +1,11 @@
 name: Release
 
 # A release is published in two ways:
-#  1. Push a tag "v*" (for example v3.0.2).
+#  1. Push a tag "v*" (for example v3.1.0).
 #  2. Merge a change of <Version> in wpf/CPUBoostSwitch.Wpf.csproj into main:
 #     if release v<Version> does not exist yet, the workflow builds it and
 #     creates the tag and the GitHub Release automatically.
+# Every release contains SHA256SUMS.txt; the in-app updater verifies downloads with it.
 on:
   push:
     tags:
@@ -84,7 +85,7 @@ jobs:
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVer=${{ steps.ver.outputs.version }}" CPUBoostSwitch.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Prepare assets
+      - name: Prepare assets and checksums
         if: steps.ver.outputs.skip != 'true'
         shell: pwsh
         run: |
@@ -92,6 +93,11 @@ jobs:
           New-Item -ItemType Directory -Force release | Out-Null
           Copy-Item "dist\CPUBoostSwitch.exe" "release\CPUBoostSwitch_Portable_$v.exe"
           Copy-Item "Output\CPUBoostSwitch_Setup_$v.exe" release
+          $lines = Get-ChildItem release\*.exe | Sort-Object Name | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
+          }
+          [System.IO.File]::WriteAllText("$PWD\release\SHA256SUMS.txt", (($lines -join "`n") + "`n"))
+          Get-Content release\SHA256SUMS.txt
           Get-ChildItem release
 
       - name: Publish GitHub Release
@@ -112,5 +118,5 @@ jobs:
             }
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          gh release upload $tag (Get-ChildItem release\*.exe).FullName --clobber
+          gh release upload $tag (Get-ChildItem release\*).FullName --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

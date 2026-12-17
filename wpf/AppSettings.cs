@@ -12,6 +12,7 @@ internal sealed class AppSettings
     [JsonPropertyName("backup")] public Dictionary<string, PowerSnapshot> Backup { get; set; } = new();
     [JsonPropertyName("history")] public List<HistoryEntry> History { get; set; } = new();
     [JsonPropertyName("last_preset")] public string LastPreset { get; set; } = "balance";
+    [JsonPropertyName("last_boost_preset")] public string LastBoostPreset { get; set; } = "max";
     [JsonPropertyName("auto_power")] public bool AutoPower { get; set; }
     [JsonPropertyName("thermal_enabled")] public bool ThermalEnabled { get; set; }
     [JsonPropertyName("thermal_limit")] public double ThermalLimit { get; set; } = 85;
@@ -25,6 +26,11 @@ internal sealed class AppSettings
     [JsonPropertyName("game_enabled")] public bool GameEnabled { get; set; }
     [JsonPropertyName("game_path")] public string GamePath { get; set; } = "";
     [JsonPropertyName("game_override")] public GameSnapshot? GameOverride { get; set; }
+    [JsonPropertyName("hotkeys_enabled")] public bool HotkeysEnabled { get; set; } = true;
+    [JsonPropertyName("osd_enabled")] public bool OsdEnabled { get; set; } = true;
+    [JsonPropertyName("sensor_source")] public string SensorSource { get; set; } = "precise";
+    [JsonPropertyName("check_updates")] public bool CheckUpdates { get; set; } = true;
+    [JsonPropertyName("last_update_check")] public string LastUpdateCheck { get; set; } = "";
 
     [JsonIgnore] public ObservableCollection<HistoryEntry> EventItems { get; } = new();
 
@@ -32,10 +38,13 @@ internal sealed class AppSettings
     {
         if (ThemeMode is not ("light" or "dark" or "system")) ThemeMode = "light";
         if (LastPreset is not ("eco" or "balance" or "max")) LastPreset = "balance";
+        if (LastBoostPreset is not ("balance" or "max")) LastBoostPreset = "max";
         if (AutoAcProfile is not ("eco" or "balance" or "max")) AutoAcProfile = "max";
         if (AutoDcProfile is not ("eco" or "balance" or "max")) AutoDcProfile = "eco";
+        if (SensorSource is not ("precise" or "acpi")) SensorSource = "precise";
         if (!double.IsFinite(ThermalLimit) || ThermalLimit is < 60 or > 105) ThermalLimit = 85;
         GamePath ??= "";
+        LastUpdateCheck ??= "";
         Backup ??= new Dictionary<string, PowerSnapshot>();
         ThermalOverrides ??= new Dictionary<string, PowerSnapshot>();
         History ??= new List<HistoryEntry>();
@@ -179,4 +188,4 @@ internal sealed class HistoryEntry
 }
 
 internal sealed record PowerScheme(string Guid, string Name);
-internal sealed record CpuTelemetry(double? Load, double? FrequencyMhz, double? TemperatureC, bool? OnAc);
+internal sealed record CpuTelemetry(double? Load, double? FrequencyMhz, double? TemperatureC, bool? OnAc, string? TemperatureSource = null);

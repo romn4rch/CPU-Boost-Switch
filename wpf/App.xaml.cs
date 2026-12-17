@@ -27,6 +27,11 @@ public partial class App : Application
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "CPUBoostSwitch", "crash.log");
 
+    internal static bool IsSilentStart(IEnumerable<string> args) => args.Any(arg =>
+        arg.Equals("--startup", StringComparison.OrdinalIgnoreCase)
+        || arg.Equals("--tray", StringComparison.OrdinalIgnoreCase)
+        || arg.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
+
     protected override void OnStartup(StartupEventArgs e)
     {
         DispatcherUnhandledException += OnDispatcherUnhandledException;
@@ -37,9 +42,7 @@ public partial class App : Application
         _instanceMutex = new Mutex(true, MutexName, out var createdNew);
         if (!createdNew)
         {
-            var silent = e.Args.Any(arg => arg.Equals("--startup", StringComparison.OrdinalIgnoreCase)
-                                        || arg.Equals("--tray", StringComparison.OrdinalIgnoreCase));
-            if (!silent)
+            if (!IsSilentStart(e.Args))
             {
                 try
                 {
@@ -60,7 +63,16 @@ public partial class App : Application
             null, Timeout.Infinite, false);
 
         base.OnStartup(e);
+        // Окно OSD тоже считается окном приложения, поэтому выходим по закрытию главного окна.
+        ShutdownMode = ShutdownMode.OnMainWindowClose;
         var window = new CPUBoostSwitch.MainWindow();
+        if (window.StartsHidden)
+        {
+            // Запуск при входе в Windows: окно не мигает на экране и на панели задач.
+            window.ShowActivated = false;
+            window.ShowInTaskbar = false;
+            window.WindowState = WindowState.Minimized;
+        }
         MainWindow = window;
         window.Show();
     }
@@ -69,6 +81,7 @@ public partial class App : Application
     {
         _showWait?.Unregister(null);
         _showEvent?.Dispose();
+        SensorService.Close();
         if (_instanceMutex is not null)
         {
             try { _instanceMutex.ReleaseMutex(); } catch { }

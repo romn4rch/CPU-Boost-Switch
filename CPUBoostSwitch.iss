@@ -7,13 +7,14 @@
 ; The finished installer will appear in the "Output" folder.
 ;
 ; The version can be passed from the command line (the release workflow does this):
-;   ISCC.exe /DAppVer=3.0.2 CPUBoostSwitch.iss
+;   ISCC.exe /DAppVer=3.1.0 CPUBoostSwitch.iss
 #ifndef AppVer
-  #define AppVer "3.0.2"
+  #define AppVer "3.1.0"
 #endif
 
 [Setup]
 ; Unique ID of the app. Do not change it between versions.
+; The in-app updater uses it to tell an installed copy from a portable one.
 AppId={{28BE444C-0627-4B82-9A7D-F12A50F1FAB5}
 AppName=CPU Boost Switch
 AppVersion={#AppVer}
