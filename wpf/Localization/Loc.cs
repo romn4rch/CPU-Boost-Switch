@@ -240,26 +240,64 @@ internal static class Loc
         {
             [SourceLanguage] = ("Русский", null),
         };
+
+        // 1. Словари, встроенные в exe.
         var assembly = Assembly.GetExecutingAssembly();
+        var embedded = 0;
         foreach (var resource in assembly.GetManifestResourceNames())
         {
             if (!resource.StartsWith(ResourcePrefix, StringComparison.Ordinal) || !resource.EndsWith(ResourceSuffix, StringComparison.Ordinal)) continue;
             var code = resource[ResourcePrefix.Length..^ResourceSuffix.Length];
-            if (string.Equals(code, SourceLanguage, StringComparison.OrdinalIgnoreCase)) continue;
+            embedded++;
             try
             {
                 using var stream = assembly.GetManifestResourceStream(resource);
-                if (stream is null) continue;
-                var strings = JsonSerializer.Deserialize<Dictionary<string, string>>(stream) ?? new Dictionary<string, string>();
-                var name = strings.TryGetValue("_language", out var languageName) && !string.IsNullOrWhiteSpace(languageName) ? languageName : code;
-                result[code] = (name, Build(strings));
+                if (stream is not null) Load(result, code, stream);
             }
             catch (Exception error)
             {
                 App.WriteCrashLog("Localization " + code, error);
             }
         }
+
+        // 2. Запасной путь: Localization\Strings.<культура>.json рядом с exe.
+        //    Встроенный словарь важнее, файл берётся только для языков, которых в exe нет.
+        try
+        {
+            var folder = Path.Combine(AppContext.BaseDirectory, "Localization");
+            if (Directory.Exists(folder))
+            {
+                foreach (var file in Directory.EnumerateFiles(folder, "Strings.*.json"))
+                {
+                    var name = Path.GetFileName(file);
+                    var code = name["Strings.".Length..^ResourceSuffix.Length];
+                    if (result.ContainsKey(code)) continue;
+                    try
+                    {
+                        using var stream = File.OpenRead(file);
+                        Load(result, code, stream);
+                    }
+                    catch (Exception error)
+                    {
+                        App.WriteCrashLog("Localization file " + code, error);
+                    }
+                }
+            }
+        }
+        catch { }
+
+        if (embedded == 0)
+            App.WriteCrashLog("Localization", new InvalidOperationException(
+                "No embedded translation tables (" + ResourcePrefix + "*" + ResourceSuffix + ") found in the executable."));
         return result;
+    }
+
+    private static void Load(Dictionary<string, (string Name, Table? Table)> result, string code, Stream stream)
+    {
+        if (string.Equals(code, SourceLanguage, StringComparison.OrdinalIgnoreCase)) return;
+        var strings = JsonSerializer.Deserialize<Dictionary<string, string>>(stream) ?? new Dictionary<string, string>();
+        var name = strings.TryGetValue("_language", out var languageName) && !string.IsNullOrWhiteSpace(languageName) ? languageName : code;
+        result[code] = (name, Build(strings));
     }
 
     private static Table Build(Dictionary<string, string> strings)
