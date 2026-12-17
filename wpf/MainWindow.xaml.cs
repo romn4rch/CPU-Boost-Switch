@@ -34,16 +34,12 @@ public partial class MainWindow : Window
     private const string TaskSchemaNamespace = "http" + "://schemas" + ".microsoft.com/windows/2004/02/mit/task";
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(30);
 
-    private const int HotkeyEco = 0xB001;
-    private const int HotkeyBalance = 0xB002;
-    private const int HotkeyMax = 0xB003;
-    private const int HotkeyToggle = 0xB004;
     private static readonly Color OsdGreen = Color.FromRgb(0x4D, 0xC4, 0x7C);
     private static readonly Color OsdBlue = Color.FromRgb(0x4B, 0x91, 0xFF);
     private static readonly Color OsdRed = Color.FromRgb(0xF0, 0x6D, 0x74);
 
     private readonly SettingsStore _store = new();
-    private readonly AppSettings _settings;
+    private AppSettings _settings;
     private readonly DispatcherTimer _telemetryTimer;
     private readonly DispatcherTimer _themeTimer;
     private readonly Dictionary<string, TextBlock> _monitorValues = new();
@@ -200,6 +196,7 @@ public partial class MainWindow : Window
         UpdateNavigation(_activePage);
         // Только перекрашиваем уже известное состояние — без обращения к схеме питания.
         UpdatePowerStateUi();
+        UpdateMonitoringCharts();
     }
 
     private static string ReadWindowsTheme()
@@ -315,69 +312,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ShowOsd(string title, string text, Color accent)
-    {
-        if (!_settings.OsdEnabled) return;
-        try
-        {
-            _osd ??= new OsdWindow();
-            _osd.ShowMessage(title, text, accent);
-        }
-        catch (Exception error) { App.WriteCrashLog("OSD", error); }
-    }
-
-    // ---------- Горячие клавиши ----------
-
-    private void RegisterHotkeys()
-    {
-        try
-        {
-            _hotkeys ??= new HotkeyManager(this);
-            _hotkeys.UnregisterAll();
-        }
-        catch (Exception error)
-        {
-            App.WriteCrashLog("Hotkeys", error);
-            return;
-        }
-        if (!_settings.HotkeysEnabled) return;
-
-        var failures = new List<string>();
-        void Add(int id, uint key, string label, Action action)
-        {
-            var failure = _hotkeys!.RegisterCtrlAlt(id, key, label, action);
-            if (failure is not null) failures.Add(failure);
-        }
-
-        Add(HotkeyEco, 0x31, "Ctrl+Alt+1", () => { _ = HotkeyPresetAsync("eco"); });
-        Add(HotkeyBalance, 0x32, "Ctrl+Alt+2", () => { _ = HotkeyPresetAsync("balance"); });
-        Add(HotkeyMax, 0x33, "Ctrl+Alt+3", () => { _ = HotkeyPresetAsync("max"); });
-        Add(HotkeyToggle, 0x42, "Ctrl+Alt+B", () => { _ = HotkeyToggleAsync(); });
-
-        // Конфликт одной комбинации не мешает работе остальных.
-        foreach (var failure in failures) AddHistory("Горячая клавиша " + failure, "yellow");
-        if (failures.Count > 0) SetFooterWarning("Часть горячих клавиш занята другими программами — подробности в журнале");
-    }
-
-    private async Task HotkeyPresetAsync(string preset)
-    {
-        var name = Presets[preset].Name;
-        var applied = await ApplyPresetAsync(preset, $"Горячая клавиша: режим «{name}»", quiet: true);
-        if (applied && _modes is { } modes)
-            ShowOsd($"CPU Boost: {name}", $"От сети: {ModeDescription(modes.Ac)} · От батареи: {ModeDescription(modes.Dc)}",
-                preset == "eco" ? OsdBlue : OsdGreen);
-        else
-            ShowOsd("CPU Boost: режим не применён", FooterStatus.Text, OsdRed);
-    }
-
-    /// <summary>Ctrl+Alt+B: Boost выкл ↔ последний режим с Boost («Баланс» или «Максимум»).</summary>
-    private async Task HotkeyToggleAsync()
-    {
-        if (_modes is null) await RefreshPowerStateAsync();
-        var boostOff = _modes is { } modes && modes.Ac == 0 && modes.Dc == 0;
-        await HotkeyPresetAsync(boostOff ? _settings.LastBoostPreset : "eco");
-    }
-
     // ---------- Состояние питания ----------
 
     /// <summary>Читает схему, режимы и дополнительные параметры в фоне, затем обновляет интерфейс.</summary>
@@ -442,6 +376,7 @@ public partial class MainWindow : Window
         }
         finally { _updatingUi = false; }
         UpdatePowerMonitorValues();
+        NoteModesForChart();
     }
 
     private static string ModeDescription(int mode) => mode switch
@@ -568,7 +503,7 @@ public partial class MainWindow : Window
             description ?? $"Выбран режим «{preset.Name}»", name, quiet: quiet, extras: PresetExtras(name));
         if (applied && name != "eco" && _settings.LastBoostPreset != name)
         {
-            // Запоминаем для Ctrl+Alt+B: повторное нажатие вернёт именно этот режим.
+            // Запоминаем для «Boost вкл/выкл»: повторное нажатие вернёт именно этот режим.
             _settings.LastBoostPreset = name;
             _store.Save(_settings);
         }
@@ -624,11 +559,10 @@ public partial class MainWindow : Window
             TemperatureValue.Text = telemetry.TemperatureC is { } temp ? $"{temp:0} °C" : "Недоступна";
             PowerValue.Text = telemetry.OnAc switch { true => "От сети", false => "От батареи", _ => "—" };
             SetMonitorValue("Загрузка процессора", telemetry.Load is { } loadValue ? $"{loadValue:0}%" : "—");
-            SetMonitorValue("Частота", telemetry.FrequencyMhz is { } freq ? $"{freq / 1000d:0.00} ГГц".Replace('.', ',') : "—");
-            SetMonitorValue("Температура", telemetry.TemperatureC is { } temperature ? $"{temperature:0} °C" : "Датчик недоступен");
             SetMonitorValue("Датчик температуры", SensorLabel(telemetry.TemperatureSource));
             SetMonitorValue("Источник питания", telemetry.OnAc switch { true => "От сети", false => "От батареи", _ => "Не определяется" });
             SetMonitorValue("Активная схема", _scheme?.Name ?? "Не определяется");
+            RecordTelemetry(telemetry);
             await CheckAutomationAsync(telemetry);
             UpdateTray();
         }
@@ -1079,6 +1013,7 @@ public partial class MainWindow : Window
         };
         UpdateNavigation(page);
         if (page != "settings") _gameListPanel = null;
+        ReleaseMonitoringPage();
         _monitorValues.Clear();
         PageHost.Content = page == "home" ? _homePage : BuildPage(page);
         PageHost.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
@@ -1118,10 +1053,10 @@ public partial class MainWindow : Window
                     row.Children.Add(apply);
                     var description = key switch
                     {
-                        "eco" => "Boost выключен от сети и батареи. Горячая клавиша: Ctrl+Alt+1.",
-                        "balance" => "Boost включён при работе от сети и выключен от батареи. Горячая клавиша: Ctrl+Alt+2.",
-                        _ => "Boost включён для обоих источников питания. Горячая клавиша: Ctrl+Alt+3.",
-                    };
+                        "eco" => "Boost выключен от сети и батареи.",
+                        "balance" => "Boost включён при работе от сети и выключен от батареи.",
+                        _ => "Boost включён для обоих источников питания.",
+                    } + HotkeyHint(key);
                     row.Children.Add(Paragraph(profile.Name, 18, true, "TextBrush"));
                     var cardContent = new StackPanel();
                     cardContent.Children.Add(row);
@@ -1170,6 +1105,8 @@ public partial class MainWindow : Window
         auto.Unchecked += (_, _) => { _settings.CheckUpdates = false; _store.Save(_settings); };
         updateCard.Children.Add(auto);
 
+        BuildDiagnosticsCard(body);
+
         AddCard(body, Paragraph("Интерфейс построен на WPF. На Windows 11 окно получает скруглённые углы, а в тёмной теме — тёмный заголовок.", 14, false, "MutedBrush"));
     }
 
@@ -1187,32 +1124,8 @@ public partial class MainWindow : Window
 
         BuildAdvancedPowerCard(body);
         BuildGameCard(body);
-
-        var hotkeyCard = CardPanel(body, "ГОРЯЧИЕ КЛАВИШИ И OSD");
-        var hotkeys = MakeCheckBox("Глобальные горячие клавиши (работают и в играх)", _settings.HotkeysEnabled);
-        hotkeys.Checked += (_, _) =>
-        {
-            _settings.HotkeysEnabled = true;
-            _store.Save(_settings);
-            AddHistory("Горячие клавиши включены", "blue");
-            RegisterHotkeys();
-        };
-        hotkeys.Unchecked += (_, _) =>
-        {
-            _settings.HotkeysEnabled = false;
-            _store.Save(_settings);
-            _hotkeys?.UnregisterAll();
-            AddHistory("Горячие клавиши выключены", "blue");
-        };
-        hotkeyCard.Children.Add(hotkeys);
-        hotkeyCard.Children.Add(Paragraph(
-            "Ctrl+Alt+1 — Экономия · Ctrl+Alt+2 — Баланс · Ctrl+Alt+3 — Максимум\nCtrl+Alt+B — Boost вкл/выкл (возвращает последний режим с Boost)",
-            12, false, "MutedBrush", new Thickness(0, 6, 0, 8)));
-        var osd = MakeCheckBox("Показывать OSD при смене режима горячей клавишей и в игровом профиле", _settings.OsdEnabled);
-        osd.Checked += (_, _) => { _settings.OsdEnabled = true; _store.Save(_settings); ShowOsd("OSD включён", "Так будет выглядеть уведомление", OsdBlue); };
-        osd.Unchecked += (_, _) => { _settings.OsdEnabled = false; _store.Save(_settings); };
-        hotkeyCard.Children.Add(osd);
-
+        BuildHotkeyCard(body);
+        BuildOsdCard(body);
         BuildThermalCard(body);
         BuildSensorCard(body);
 
@@ -1255,6 +1168,8 @@ public partial class MainWindow : Window
             }
         };
         appearanceCard.Children.Add(themeChoice);
+
+        BuildBackupCard(body);
 
         var powerSettings = new Button { Content = "Открыть параметры питания Windows", Style = (Style)FindResource("FlatButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0) };
         powerSettings.Click += OpenPowerSettings_Click;
@@ -1347,35 +1262,6 @@ public partial class MainWindow : Window
             App.WriteCrashLog("PawnIO", error);
         }
         finally { button.IsEnabled = true; }
-    }
-
-    private void BuildMonitoringPage(StackPanel body)
-    {
-        AddPageHeading(body, "Мониторинг процессора", "Показания Windows обновляются каждые 0,5 секунды.");
-        foreach (var (key, title, note) in new[]
-        {
-            ("Загрузка процессора", "Загрузка процессора", "На основе времени работы системных потоков Windows"),
-            ("Частота", "Частота", "Базовая частота × счётчик «% Processor Performance», как в диспетчере задач"),
-            ("Температура", "Температура", "Точные датчики через LibreHardwareMonitor и PawnIO, иначе ACPI"),
-            ("Датчик температуры", "Датчик температуры", "Источник показаний; переключается в «Настройках»"),
-            ("Источник питания", "Источник питания", "Состояние адаптера питания"),
-            ("Активная схема", "Активная схема питания", "Схема питания Windows, используемая сейчас"),
-            ("Режим Boost", "Режим Boost (PERFBOOSTMODE)", "0 — выключен, 1 — включён, 2 — агрессивный, 3 — эффективный, 4 — эффективный агрессивный"),
-            ("Макс. состояние процессора", "Максимальное состояние процессора", "PROCTHROTTLEMAX активной схемы"),
-            ("Политика охлаждения", "Политика охлаждения системы", "SYSCOOLPOL активной схемы"),
-        })
-        {
-            var card = new Border { Style = (Style)FindResource("CardBorder"), Margin = new Thickness(0, 0, 0, 10) };
-            var stack = new StackPanel();
-            stack.Children.Add(Paragraph(title, 14, true, "TextBrush"));
-            var value = Paragraph("Ожидание…", 22, true, "AccentBrush", new Thickness(0, 5, 0, 0));
-            stack.Children.Add(value);
-            stack.Children.Add(Paragraph(note, 12, false, "MutedBrush", new Thickness(0, 4, 0, 0)));
-            card.Child = stack;
-            body.Children.Add(card);
-            _monitorValues[key] = value;
-        }
-        UpdatePowerMonitorValues();
     }
 
     private void BuildHistoryPage(StackPanel body)
@@ -1499,6 +1385,7 @@ public partial class MainWindow : Window
         Show();
         WindowState = WindowState.Normal;
         Activate();
+        UpdateMonitoringCharts();
     }
 
     private void ReleaseResources()
