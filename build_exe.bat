@@ -10,7 +10,7 @@ if not exist "%DOTNET_EXE%" set "DOTNET_EXE=dotnet"
 
 "%DOTNET_EXE%" --list-sdks >nul 2>nul
 if errorlevel 1 (
-    echo .NET 10 SDK is required. Install it from https://dotnet.microsoft.com/download/dotnet/10.0
+    echo .NET 10 SDK is required. Install it with: winget install Microsoft.DotNet.SDK.10
     pause
     exit /b 1
 )
@@ -21,8 +21,9 @@ if not exist "wpf\CPUBoostSwitch.Wpf.csproj" (
     exit /b 1
 )
 
+rem The version is taken from <Version> in wpf\CPUBoostSwitch.Wpf.csproj.
 echo Publishing the WPF application...
-"%DOTNET_EXE%" publish "wpf\CPUBoostSwitch.Wpf.csproj" -c Release -r win-x64 --self-contained true -o "dist" -p:PublishSingleFile=true -p:Version=3.0.0
+"%DOTNET_EXE%" publish "wpf\CPUBoostSwitch.Wpf.csproj" -c Release -r win-x64 --self-contained true -o "dist" -p:PublishSingleFile=true
 if errorlevel 1 (
     echo Build failed. Scroll up to see the error.
     pause
@@ -32,4 +33,5 @@ if errorlevel 1 (
 echo.
 echo Done! Your file: %~dp0dist\CPUBoostSwitch.exe
 echo Build the installer with Inno Setup Compiler: ISCC.exe CPUBoostSwitch.iss
+echo (or pass the version explicitly: ISCC.exe /DAppVer=3.0.2 CPUBoostSwitch.iss)
 pause
