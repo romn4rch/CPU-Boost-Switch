@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows.Media;
@@ -35,9 +35,13 @@ internal sealed class AppSettings
         if (AutoAcProfile is not ("eco" or "balance" or "max")) AutoAcProfile = "max";
         if (AutoDcProfile is not ("eco" or "balance" or "max")) AutoDcProfile = "eco";
         if (!double.IsFinite(ThermalLimit) || ThermalLimit is < 60 or > 105) ThermalLimit = 85;
+        GamePath ??= "";
         Backup ??= new Dictionary<string, PowerSnapshot>();
         ThermalOverrides ??= new Dictionary<string, PowerSnapshot>();
         History ??= new List<HistoryEntry>();
+        History.RemoveAll(entry => entry is null);
+        foreach (var entry in History)
+            if (entry.ColorKey is not ("green" or "red" or "yellow" or "blue")) entry.ColorKey = "blue";
         EventItems.Clear();
         foreach (var entry in History.TakeLast(100).Reverse()) EventItems.Add(entry);
     }
@@ -59,13 +63,21 @@ internal sealed class SettingsStore
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "CPUBoostSwitch", "settings.json");
 
+    /// <summary>Сообщение для пользователя, если файл настроек был повреждён.</summary>
+    public string? LoadWarning { get; private set; }
+
+    /// <summary>Текст последней ошибки записи настроек (null, если запись прошла успешно).</summary>
+    public string? LastSaveError { get; private set; }
+
     public AppSettings Load()
     {
+        string? json = null;
         try
         {
             if (File.Exists(FilePath))
             {
-                var value = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), JsonOptions);
+                json = File.ReadAllText(FilePath);
+                var value = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions);
                 if (value is not null)
                 {
                     value.Normalize();
@@ -73,18 +85,69 @@ internal sealed class SettingsStore
                 }
             }
         }
-        catch { }
+        catch (Exception error)
+        {
+            // Не теряем файл молча: сохраняем копию повреждённых настроек рядом с оригиналом.
+            var backupName = $"settings.corrupt-{DateTime.Now:yyyyMMdd-HHmmss}.json";
+            try
+            {
+                File.Copy(FilePath, Path.Combine(Path.GetDirectoryName(FilePath)!, backupName), true);
+                LoadWarning = $"Файл настроек повреждён и сброшен. Копия сохранена как {backupName}.";
+            }
+            catch
+            {
+                LoadWarning = "Файл настроек повреждён и сброшен к значениям по умолчанию.";
+            }
+            App.WriteCrashLog("Settings", error);
+        }
+
         var settings = new AppSettings();
+        if (json is not null) Salvage(json, settings);
         settings.Normalize();
         return settings;
     }
 
-    public void Save(AppSettings settings)
+    /// <summary>
+    /// Пытается достать из повреждённого файла самое важное: исходные значения Windows
+    /// и незавершённые температурные/игровые переопределения.
+    /// </summary>
+    private static void Salvage(string json, AppSettings target)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-        var temporary = FilePath + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(settings, JsonOptions));
-        File.Move(temporary, FilePath, true);
+        JsonDocument document;
+        try { document = JsonDocument.Parse(json); }
+        catch { return; }
+
+        using (document)
+        {
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return;
+
+            if (root.TryGetProperty("backup", out var backup))
+                try { target.Backup = backup.Deserialize<Dictionary<string, PowerSnapshot>>(JsonOptions) ?? new(); } catch { }
+            if (root.TryGetProperty("thermal_overrides", out var thermal))
+                try { target.ThermalOverrides = thermal.Deserialize<Dictionary<string, PowerSnapshot>>(JsonOptions) ?? new(); } catch { }
+            if (root.TryGetProperty("game_override", out var game))
+                try { target.GameOverride = game.Deserialize<GameSnapshot>(JsonOptions); } catch { }
+        }
+    }
+
+    public bool Save(AppSettings settings)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+            var temporary = FilePath + ".tmp";
+            File.WriteAllText(temporary, JsonSerializer.Serialize(settings, JsonOptions));
+            File.Move(temporary, FilePath, true);
+            LastSaveError = null;
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            LastSaveError = error.Message;
+            App.WriteCrashLog("Settings save", error);
+            return false;
+        }
     }
 }
 
@@ -105,7 +168,7 @@ internal sealed class HistoryEntry
 {
     [JsonPropertyName("time")] public string Time { get; set; } = "--:--";
     [JsonPropertyName("text")] public string Text { get; set; } = "";
-    [JsonIgnore] public string ColorKey { get; set; } = "blue";
+    [JsonPropertyName("color")] public string ColorKey { get; set; } = "blue";
     [JsonIgnore] public Brush Brush => ColorKey switch
     {
         "green" => new SolidColorBrush(Color.FromRgb(22, 136, 76)),
