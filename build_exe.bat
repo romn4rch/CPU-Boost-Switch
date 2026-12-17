@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 
-echo === CPU Boost Switch 3.0: WPF build ===
+echo === CPU Boost Switch 3.x: WPF build ===
 echo.
 
 set "DOTNET_EXE=%LOCALAPPDATA%\CPUBoostSwitchSdk\dotnet.exe"
@@ -33,5 +33,5 @@ if errorlevel 1 (
 echo.
 echo Done! Your file: %~dp0dist\CPUBoostSwitch.exe
 echo Build the installer with Inno Setup Compiler: ISCC.exe CPUBoostSwitch.iss
-echo (or pass the version explicitly: ISCC.exe /DAppVer=3.0.2 CPUBoostSwitch.iss)
+echo (or pass the version explicitly: ISCC.exe /DAppVer=3.2.0 CPUBoostSwitch.iss)
 pause

@@ -7,9 +7,9 @@
 ; The finished installer will appear in the "Output" folder.
 ;
 ; The version can be passed from the command line (the release workflow does this):
-;   ISCC.exe /DAppVer=3.1.0 CPUBoostSwitch.iss
+;   ISCC.exe /DAppVer=3.2.0 CPUBoostSwitch.iss
 #ifndef AppVer
-  #define AppVer "3.1.0"
+  #define AppVer "3.2.0"
 #endif
 
 [Setup]

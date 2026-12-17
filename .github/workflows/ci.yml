@@ -17,13 +17,24 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+
+      - name: Localization check
+        id: l10n
+        continue-on-error: true
+        shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python tools/check_l10n.py
+
       - name: Build
+        id: build
         shell: pwsh
         run: |
           dotnet build wpf/CPUBoostSwitch.Wpf.csproj -c Release 2>&1 | Tee-Object -FilePath build.log
           exit $LASTEXITCODE
+
       - name: Report build errors to the pull request
-        if: failure() && github.event_name == 'pull_request'
+        if: failure() && steps.build.outcome == 'failure' && github.event_name == 'pull_request'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -36,3 +47,22 @@ jobs:
           $fence = ([string][char]96) * 3
           $body = "### CI build failed`n`n$fence" + "text`n" + ($errors -join "`n") + "`n$fence"
           gh pr comment ${{ github.event.pull_request.number }} --body $body
+
+      - name: Report localization problems to the pull request
+        if: always() && steps.l10n.outcome == 'failure' && github.event_name == 'pull_request'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if (Test-Path l10n-report.md) {
+            gh pr comment ${{ github.event.pull_request.number }} --body-file l10n-report.md
+          } else {
+            gh pr comment ${{ github.event.pull_request.number }} --body "Localization check crashed before writing a report."
+          }
+
+      - name: Fail on localization problems
+        if: always() && steps.l10n.outcome == 'failure'
+        shell: pwsh
+        run: |
+          Write-Host "Localization check failed - see l10n-report.md / PR comment."
+          exit 1

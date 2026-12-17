@@ -24,6 +24,7 @@ internal sealed class AppSettings
         ["toggle"] = "Ctrl+Alt+B",
     };
 
+    [JsonPropertyName("language")] public string Language { get; set; } = Loc.Auto;
     [JsonPropertyName("themeMode")] public string ThemeMode { get; set; } = "light";
     [JsonPropertyName("useWindowsAccent")] public bool UseWindowsAccent { get; set; }
     [JsonPropertyName("backup")] public Dictionary<string, PowerSnapshot> Backup { get; set; } = new();
@@ -70,6 +71,7 @@ internal sealed class AppSettings
 
     public void Normalize()
     {
+        if (string.IsNullOrWhiteSpace(Language) || (Language != Loc.Auto && !Loc.IsAvailable(Language))) Language = Loc.Auto;
         if (ThemeMode is not ("light" or "dark" or "system")) ThemeMode = "light";
         if (LastPreset is not ("eco" or "balance" or "max")) LastPreset = "balance";
         if (LastBoostPreset is not ("balance" or "max")) LastBoostPreset = "max";
@@ -210,6 +212,8 @@ internal sealed class SettingsStore
                 try { target.ThermalOverrides = thermal.Deserialize<Dictionary<string, PowerSnapshot>>(JsonOptions) ?? new(); } catch { }
             if (root.TryGetProperty("game_override", out var game))
                 try { target.GameOverride = game.Deserialize<GameSnapshot>(JsonOptions); } catch { }
+            if (root.TryGetProperty("language", out var language) && language.ValueKind == JsonValueKind.String)
+                target.Language = language.GetString() ?? Loc.Auto;
         }
     }
 

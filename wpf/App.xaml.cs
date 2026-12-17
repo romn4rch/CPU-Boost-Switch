@@ -82,6 +82,7 @@ public partial class App : Application
         _showWait?.Unregister(null);
         _showEvent?.Dispose();
         SensorService.Close();
+        Loc.WriteMissing();
         if (_instanceMutex is not null)
         {
             try { _instanceMutex.ReleaseMutex(); } catch { }
@@ -97,8 +98,8 @@ public partial class App : Application
         if (_errorDialogShown) return;
         _errorDialogShown = true;
         MessageBox.Show(
-            "Произошла непредвиденная ошибка. Приложение продолжит работу.\n\n" + e.Exception.Message +
-            "\n\nПодробности записаны в файл:\n" + CrashLogPath,
+            Loc.F("Произошла непредвиденная ошибка. Приложение продолжит работу.\n\n{0}\n\nПодробности записаны в файл:\n{1}",
+                Loc.Msg(e.Exception.Message), CrashLogPath),
             "CPU Boost Switch", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 

@@ -57,7 +57,7 @@ public partial class MainWindow
         if (source is null && _settings.FullscreenAuto)
         {
             var app = FullscreenWatcher.DetectFullscreenApp(_settings.FullscreenExclusions);
-            if (app is not null) source = app + " (полноэкранный режим)";
+            if (app is not null) source = L("{0} (полноэкранный режим)", app);
         }
 
         if (source is not null)
@@ -79,15 +79,15 @@ public partial class MainWindow
                     _settings.GameOverride = snapshot;
                     _store.Save(_settings);
                 }
-                AddHistory("Игровой профиль: " + source, "blue");
-                if (!_settings.OsdEnabled) Notify("Игровой профиль", $"{source}. Применяю «Максимум».");
+                AddHistory(L("Игровой профиль: {0}", source), "blue");
+                if (!_settings.OsdEnabled) Notify(L("Игровой профиль"), L("{0}. Применяю «Максимум».", source));
             }
             if (_modes is { } modes && modes != (2, 2) && !_thermalActive && !_applyBusy
                 && DateTime.UtcNow >= _nextGameApplyAttempt)
             {
                 // Игровой режим временный: preset = null, чтобы не перезаписать профиль автозапуска.
-                if (await ApplyModesAsync(2, 2, $"Игровой профиль ({source}): режим «Максимум»", quiet: true, extras: PresetExtras("max")))
-                    ShowOsd("Игровой профиль", $"{source} — режим «Максимум»", OsdGreen);
+                if (await ApplyModesAsync(2, 2, L("Игровой профиль ({0}): режим «Максимум»", source), quiet: true, extras: PresetExtras("max")))
+                    ShowOsd(L("Игровой профиль"), L("{0} — режим «Максимум»", source), OsdGreen);
                 else
                     _nextGameApplyAttempt = DateTime.UtcNow + RetryDelay; // без спама каждые 0,5 с
             }
@@ -191,12 +191,12 @@ public partial class MainWindow
                         return PowerControl.WriteExtras(schemeGuid, desiredExtras);
                     });
                     ReportExtrasWarning(warning);
-                    var source = string.IsNullOrEmpty(snapshot.Game) ? _boostSource ?? "игра" : snapshot.Game;
-                    AddHistory($"Игровой профиль завершён ({source}): восстановлен предыдущий режим", "green");
-                    if (_settings.OsdEnabled) ShowOsd("Игровой профиль завершён", "Предыдущий режим CPU Boost восстановлен", OsdBlue);
-                    else Notify("Игровой профиль завершён", "Предыдущий режим CPU Boost восстановлен.");
+                    var source = string.IsNullOrEmpty(snapshot.Game) ? _boostSource ?? L("игра") : snapshot.Game;
+                    AddHistory(L("Игровой профиль завершён ({0}): восстановлен предыдущий режим", Loc.Msg(source)), "green");
+                    if (_settings.OsdEnabled) ShowOsd(L("Игровой профиль завершён"), L("Предыдущий режим CPU Boost восстановлен"), OsdBlue);
+                    else Notify(L("Игровой профиль завершён"), L("Предыдущий режим CPU Boost восстановлен."));
                 }
-                catch (Exception error) { SetFooter("Не удалось восстановить режим после игры: " + error.Message, true); }
+                catch (Exception error) { SetFooter(L("Не удалось восстановить режим после игры: {0}", Loc.Msg(error.Message)), true); }
             }
             _settings.GameOverride = null;
             _gameWasRunning = false;
@@ -234,9 +234,9 @@ public partial class MainWindow
             ReportExtrasWarning(warning);
             _settings.GameOverride = null;
             _store.Save(_settings);
-            AddHistory("Восстановлен профиль после незавершённого игрового режима", "yellow");
+            AddHistory(L("Восстановлен профиль после незавершённого игрового режима"), "yellow");
         }
-        catch (Exception error) { SetFooter("Восстановление игрового профиля: " + error.Message, true); }
+        catch (Exception error) { SetFooter(L("Восстановление игрового профиля: {0}", Loc.Msg(error.Message)), true); }
     }
 
     // ---------- Расширенное управление питанием ----------
@@ -269,7 +269,7 @@ public partial class MainWindow
         // Одно и то же предупреждение (например, «политика охлаждения не поддерживается») пишем в журнал один раз.
         if (warning is null || warning == _lastExtrasWarning) return;
         _lastExtrasWarning = warning;
-        AddHistory(warning, "yellow");
+        AddHistory(Loc.Msg(warning), "yellow");
     }
 
     private string? CurrentPresetKey()
@@ -294,51 +294,51 @@ public partial class MainWindow
         }
         catch (Exception error)
         {
-            SetFooter("Дополнительные параметры питания: " + error.Message, true);
+            SetFooter(L("Дополнительные параметры питания: {0}", Loc.Msg(error.Message)), true);
         }
     }
 
     private void UpdatePowerMonitorValues()
     {
         if (_modes is { } modes)
-            SetMonitorValue("Режим Boost", $"Сеть: {ModeDescription(modes.Ac)} ({modes.Ac}) · Батарея: {ModeDescription(modes.Dc)} ({modes.Dc})");
+            SetMonitorValue("Режим Boost", L("Сеть: {0} ({1}) · Батарея: {2} ({3})", ModeDescription(modes.Ac), modes.Ac, ModeDescription(modes.Dc), modes.Dc));
         var extras = _extras ?? PowerExtras.None;
         SetMonitorValue("Макс. состояние процессора", extras.ThrottleAc is null && extras.ThrottleDc is null
-            ? "Нет данных"
-            : $"Сеть: {Percent(extras.ThrottleAc)} · Батарея: {Percent(extras.ThrottleDc)}");
+            ? L("Нет данных")
+            : L("Сеть: {0} · Батарея: {1}", Percent(extras.ThrottleAc), Percent(extras.ThrottleDc)));
         SetMonitorValue("Политика охлаждения", extras.CoolingAc is null && extras.CoolingDc is null
-            ? "Недоступна на этом устройстве"
-            : $"Сеть: {CoolingValueName(extras.CoolingAc)} · Батарея: {CoolingValueName(extras.CoolingDc)}");
+            ? L("Недоступна на этом устройстве")
+            : L("Сеть: {0} · Батарея: {1}", CoolingValueName(extras.CoolingAc), CoolingValueName(extras.CoolingDc)));
     }
 
     private static string Percent(int? value) => value is { } number ? $"{number}%" : "—";
 
     private static string CoolingValueName(int? value) => value switch
     {
-        1 => "активная",
-        0 => "пассивная",
+        1 => L("активная"),
+        0 => L("пассивная"),
         _ => "—",
     };
 
     private static string CoolingName(string value) => value switch
     {
-        "active" => "активная",
-        "passive" => "пассивная",
-        _ => "не менять",
+        "active" => L("активная"),
+        "passive" => L("пассивная"),
+        _ => L("не менять"),
     };
 
     // ---------- Настройки: термозащита ----------
 
     private void BuildThermalCard(StackPanel body)
     {
-        var card = CardPanel(body, "ТЕМПЕРАТУРНАЯ ЗАЩИТА");
-        var thermal = MakeCheckBox("Временно выключать Boost при высокой температуре", _settings.ThermalEnabled);
-        thermal.Checked += (_, _) => { _settings.ThermalEnabled = true; _thermalSensorWarned = false; _store.Save(_settings); AddHistory("Защита по температуре включена", "yellow"); };
+        var card = CardPanel(body, L("ТЕМПЕРАТУРНАЯ ЗАЩИТА"));
+        var thermal = MakeCheckBox(L("Временно выключать Boost при высокой температуре"), _settings.ThermalEnabled);
+        thermal.Checked += (_, _) => { _settings.ThermalEnabled = true; _thermalSensorWarned = false; _store.Save(_settings); AddHistory(L("Защита по температуре включена"), "yellow"); };
         thermal.Unchecked += async (_, _) =>
         {
             _settings.ThermalEnabled = false;
             _store.Save(_settings);
-            AddHistory("Защита по температуре выключена", "blue");
+            AddHistory(L("Защита по температуре выключена"), "blue");
             if (_thermalActive) await RestoreThermalOverridesAsync();
         };
         card.Children.Add(thermal);
@@ -349,10 +349,10 @@ public partial class MainWindow
         {
             if (limitBox is not null && restoreBox is not null) SaveThermalLimits(limitBox, restoreBox);
         }
-        limitBox = NumberRow(card, "Выключать Boost при, °C (60–105)", FormatLimit(_settings.ThermalLimit), Commit);
-        restoreBox = NumberRow(card, "Возвращать Boost после остывания до, °C", FormatLimit(_settings.ThermalRestore), Commit);
+        limitBox = NumberRow(card, L("Выключать Boost при, °C (60–105)"), FormatLimit(_settings.ThermalLimit), Commit);
+        restoreBox = NumberRow(card, L("Возвращать Boost после остывания до, °C"), FormatLimit(_settings.ThermalRestore), Commit);
         card.Children.Add(Paragraph(
-            "Два порога защищают от «качелей»: Boost выключается на первом и возвращается только после остывания до второго.",
+            L("Два порога защищают от «качелей»: Boost выключается на первом и возвращается только после остывания до второго."),
             12, false, "MutedBrush", new Thickness(0, 10, 0, 0)));
     }
 
@@ -366,7 +366,7 @@ public partial class MainWindow
         if (TryParseNumber(limitBox.Text, out var newLimit) && newLimit >= 60 && newLimit <= 105)
             limit = Math.Round(newLimit, 1);
         else
-            SetFooterWarning("Порог выключения: введите число от 60 до 105");
+            SetFooterWarning(L("Порог выключения: введите число от 60 до 105"));
 
         if (TryParseNumber(restoreBox.Text, out var newRestore) && newRestore >= 50 && newRestore < limit)
         {
@@ -375,7 +375,7 @@ public partial class MainWindow
         else
         {
             if (restore >= limit) restore = Math.Max(50, limit - 10);
-            SetFooterWarning($"Порог возврата должен быть от 50 °C и ниже порога выключения ({FormatLimit(limit)} °C)");
+            SetFooterWarning(L("Порог возврата должен быть от 50 °C и ниже порога выключения ({0} °C)", FormatLimit(limit)));
         }
 
         limitBox.Text = FormatLimit(limit);
@@ -384,22 +384,22 @@ public partial class MainWindow
         _settings.ThermalLimit = limit;
         _settings.ThermalRestore = restore;
         _store.Save(_settings);
-        AddHistory($"Температурная защита: выключение при {FormatLimit(limit)} °C, возврат при {FormatLimit(restore)} °C", "blue");
+        AddHistory(L("Температурная защита: выключение при {0} °C, возврат при {1} °C", FormatLimit(limit), FormatLimit(restore)), "blue");
     }
 
     // ---------- Настройки: игровой профиль ----------
 
     private void BuildGameCard(StackPanel body)
     {
-        var card = CardPanel(body, "ИГРОВОЙ ПРОФИЛЬ");
-        var game = MakeCheckBox("Включать «Максимум», пока запущена игра из списка", _settings.GameEnabled);
-        game.Checked += (_, _) => { _settings.GameEnabled = true; _store.Save(_settings); AddHistory("Игровой профиль включён", "blue"); };
+        var card = CardPanel(body, L("ИГРОВОЙ ПРОФИЛЬ"));
+        var game = MakeCheckBox(L("Включать «Максимум», пока запущена игра из списка"), _settings.GameEnabled);
+        game.Checked += (_, _) => { _settings.GameEnabled = true; _store.Save(_settings); AddHistory(L("Игровой профиль включён"), "blue"); };
         game.Unchecked += async (_, _) =>
         {
             _settings.GameEnabled = false;
             _cachedGame = null;
             _store.Save(_settings);
-            AddHistory("Игровой профиль выключен", "blue");
+            AddHistory(L("Игровой профиль выключен"), "blue");
             if (_gameWasRunning || _settings.GameOverride is not null) await FinishGameProfileAsync();
         };
         card.Children.Add(game);
@@ -409,21 +409,21 @@ public partial class MainWindow
         RenderGameList();
 
         var actions = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
-        var browse = new Button { Content = "Добавить .exe", Style = (Style)FindResource("FlatButton"), Margin = new Thickness(0, 0, 8, 0) };
+        var browse = new Button { Content = L("Добавить .exe"), Style = (Style)FindResource("FlatButton"), Margin = new Thickness(0, 0, 8, 6) };
         browse.Click += (_, _) => BrowseGames();
-        var scan = new Button { Content = "Найти игры (Steam, Epic, GOG)", Style = (Style)FindResource("FlatButton") };
+        var scan = new Button { Content = L("Найти игры (Steam, Epic, GOG)"), Style = (Style)FindResource("FlatButton"), Margin = new Thickness(0, 0, 0, 6) };
         scan.Click += async (_, _) => await ScanGamesAsync(scan);
         actions.Children.Add(browse);
         actions.Children.Add(scan);
         card.Children.Add(actions);
 
-        var fullscreen = MakeCheckBox("Включать «Максимум» для любого полноэкранного приложения", _settings.FullscreenAuto);
+        var fullscreen = MakeCheckBox(L("Включать «Максимум» для любого полноэкранного приложения"), _settings.FullscreenAuto);
         fullscreen.Margin = new Thickness(0, 16, 0, 0);
-        fullscreen.Checked += (_, _) => { _settings.FullscreenAuto = true; _store.Save(_settings); AddHistory("Авто-режим для полноэкранных приложений включён", "blue"); };
-        fullscreen.Unchecked += (_, _) => { _settings.FullscreenAuto = false; _store.Save(_settings); AddHistory("Авто-режим для полноэкранных приложений выключен", "blue"); };
+        fullscreen.Checked += (_, _) => { _settings.FullscreenAuto = true; _store.Save(_settings); AddHistory(L("Авто-режим для полноэкранных приложений включён"), "blue"); };
+        fullscreen.Unchecked += (_, _) => { _settings.FullscreenAuto = false; _store.Save(_settings); AddHistory(L("Авто-режим для полноэкранных приложений выключен"), "blue"); };
         card.Children.Add(fullscreen);
         card.Children.Add(Paragraph(
-            "Исключения — имена процессов через запятую. Браузеры и плееры уже в списке, чтобы видео на весь экран не включало «Максимум».",
+            L("Исключения — имена процессов через запятую. Браузеры и плееры уже в списке, чтобы видео на весь экран не включало «Максимум»."),
             12, false, "MutedBrush", new Thickness(0, 8, 0, 6)));
         var exclusions = new TextBox
         {
@@ -435,7 +435,7 @@ public partial class MainWindow
         card.Children.Add(exclusions);
         var reset = new Button
         {
-            Content = "Сбросить исключения",
+            Content = L("Сбросить исключения"),
             Style = (Style)FindResource("FlatButton"),
             HorizontalAlignment = HorizontalAlignment.Left,
             Margin = new Thickness(0, 6, 0, 0),
@@ -445,11 +445,11 @@ public partial class MainWindow
             _settings.FullscreenExclusions = new List<string>(AppSettings.DefaultFullscreenExclusions);
             _store.Save(_settings);
             exclusions.Text = string.Join(", ", _settings.FullscreenExclusions);
-            AddHistory("Исключения полноэкранного режима сброшены", "blue");
+            AddHistory(L("Исключения полноэкранного режима сброшены"), "blue");
         };
         card.Children.Add(reset);
 
-        NumberRow(card, "Задержка возврата после закрытия игры или Alt+Tab, с (0–30)",
+        NumberRow(card, L("Задержка возврата после закрытия игры или Alt+Tab, с (0–30)"),
             _settings.ReturnDelaySeconds.ToString(CultureInfo.InvariantCulture), SaveReturnDelay);
     }
 
@@ -459,7 +459,7 @@ public partial class MainWindow
         _gameListPanel.Children.Clear();
         if (_settings.GamePaths.Count == 0)
         {
-            _gameListPanel.Children.Add(Paragraph("Список игр пуст. Добавьте .exe вручную или найдите установленные игры.", 13, false, "MutedBrush"));
+            _gameListPanel.Children.Add(Paragraph(L("Список игр пуст. Добавьте .exe вручную или найдите установленные игры."), 13, false, "MutedBrush"));
             return;
         }
         foreach (var path in _settings.GamePaths.ToList())
@@ -467,7 +467,7 @@ public partial class MainWindow
             var row = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
             var remove = new Button
             {
-                Content = "Удалить",
+                Content = L("Удалить"),
                 Style = (Style)FindResource("FlatButton"),
                 Margin = new Thickness(8, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
@@ -501,7 +501,7 @@ public partial class MainWindow
         _settings.GameEnabled = true;
         _cachedGame = null;
         _store.Save(_settings);
-        AddHistory($"Добавлено игр в игровой профиль: {added}", "blue");
+        AddHistory(L("Добавлено игр в игровой профиль: {0}", added), "blue");
         NavigateTo("settings");
     }
 
@@ -510,7 +510,7 @@ public partial class MainWindow
         if (!_settings.GamePaths.Remove(path)) return;
         _cachedGame = null;
         _store.Save(_settings);
-        AddHistory("Удалена игра из профиля: " + Path.GetFileName(path), "blue");
+        AddHistory(L("Удалена игра из профиля: {0}", Path.GetFileName(path)), "blue");
         RenderGameList();
     }
 
@@ -518,8 +518,8 @@ public partial class MainWindow
     {
         var dialog = new OpenFileDialog
         {
-            Title = "Выберите исполняемые файлы игр",
-            Filter = "Приложения Windows (*.exe)|*.exe|Все файлы (*.*)|*.*",
+            Title = L("Выберите исполняемые файлы игр"),
+            Filter = L("Приложения Windows (*.exe)|*.exe|Все файлы (*.*)|*.*"),
             Multiselect = true,
         };
         if (dialog.ShowDialog(this) != true) return;
@@ -530,13 +530,13 @@ public partial class MainWindow
     {
         var caption = button.Content;
         button.IsEnabled = false;
-        button.Content = "Поиск игр…";
+        button.Content = L("Поиск игр…");
         try
         {
             var games = await Task.Run(() => GameScanner.Scan());
             if (games.Count == 0)
             {
-                MessageBox.Show(this, "Игры Steam, Epic Games и GOG не найдены. Добавьте .exe вручную.", "Поиск игр", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show(this, L("Игры Steam, Epic Games и GOG не найдены. Добавьте .exe вручную."), L("Поиск игр"), MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
             var existing = new HashSet<string>(_settings.GamePaths, StringComparer.OrdinalIgnoreCase);
@@ -546,7 +546,7 @@ public partial class MainWindow
         catch (Exception error)
         {
             App.WriteCrashLog("Game scan", error);
-            MessageBox.Show(this, error.Message, "Не удалось найти игры", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, Loc.Msg(error.Message), L("Не удалось найти игры"), MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         finally
         {
@@ -567,7 +567,7 @@ public partial class MainWindow
         if (names.SequenceEqual(_settings.FullscreenExclusions, StringComparer.OrdinalIgnoreCase)) return;
         _settings.FullscreenExclusions = names;
         _store.Save(_settings);
-        AddHistory($"Исключения полноэкранного режима обновлены ({names.Count})", "blue");
+        AddHistory(L("Исключения полноэкранного режима обновлены ({0})", names.Count), "blue");
     }
 
     private void SaveReturnDelay(TextBox input)
@@ -575,7 +575,7 @@ public partial class MainWindow
         if (!TryParseNumber(input.Text, out var parsed))
         {
             input.Text = _settings.ReturnDelaySeconds.ToString(CultureInfo.InvariantCulture);
-            SetFooterWarning("Задержка возврата: введите число от 0 до 30");
+            SetFooterWarning(L("Задержка возврата: введите число от 0 до 30"));
             return;
         }
         var value = (int)Math.Clamp(Math.Round(parsed), 0, 30);
@@ -583,45 +583,34 @@ public partial class MainWindow
         if (value == _settings.ReturnDelaySeconds) return;
         _settings.ReturnDelaySeconds = value;
         _store.Save(_settings);
-        AddHistory($"Задержка возврата игрового профиля: {value} с", "blue");
+        AddHistory(L("Задержка возврата игрового профиля: {0} с", value), "blue");
     }
 
     // ---------- Настройки: расширенное управление питанием ----------
 
     private void BuildAdvancedPowerCard(StackPanel body)
     {
-        var card = CardPanel(body, "РАСШИРЕННОЕ УПРАВЛЕНИЕ ПИТАНИЕМ");
-        card.Children.Add(Paragraph("Максимальное состояние процессора в режиме «Экономия»", 14, true, "TextBrush"));
-        NumberRow(card, "От сети, % (5–100)", _settings.EcoMaxStateAc.ToString(CultureInfo.InvariantCulture), box => SaveEcoLimit(box, true));
-        NumberRow(card, "От батареи, % (5–100)", _settings.EcoMaxStateDc.ToString(CultureInfo.InvariantCulture), box => SaveEcoLimit(box, false));
+        var card = CardPanel(body, L("РАСШИРЕННОЕ УПРАВЛЕНИЕ ПИТАНИЕМ"));
+        card.Children.Add(Paragraph(L("Максимальное состояние процессора в режиме «Экономия»"), 14, true, "TextBrush"));
+        NumberRow(card, L("От сети, % (5–100)"), _settings.EcoMaxStateAc.ToString(CultureInfo.InvariantCulture), box => SaveEcoLimit(box, true));
+        NumberRow(card, L("От батареи, % (5–100)"), _settings.EcoMaxStateDc.ToString(CultureInfo.InvariantCulture), box => SaveEcoLimit(box, false));
         card.Children.Add(Paragraph(
-            "100% — параметр не меняется. Если задать меньше, «Экономия» дополнительно ограничит частоту и нагрев, а «Баланс» и «Максимум» вернут 100%.",
+            L("100% — параметр не меняется. Если задать меньше, «Экономия» дополнительно ограничит частоту и нагрев, а «Баланс» и «Максимум» вернут 100%."),
             12, false, "MutedBrush", new Thickness(0, 8, 0, 0)));
 
-        card.Children.Add(Paragraph("Политика охлаждения системы", 14, true, "TextBrush", new Thickness(0, 16, 0, 0)));
-        card.Children.Add(CoolingSelector("«Экономия»", _settings.CoolingEco, value => SaveCooling("eco", value)));
-        card.Children.Add(CoolingSelector("«Баланс»", _settings.CoolingBalance, value => SaveCooling("balance", value)));
-        card.Children.Add(CoolingSelector("«Максимум»", _settings.CoolingMax, value => SaveCooling("max", value)));
+        card.Children.Add(Paragraph(L("Политика охлаждения системы"), 14, true, "TextBrush", new Thickness(0, 16, 0, 0)));
+        card.Children.Add(CoolingSelector("eco", _settings.CoolingEco));
+        card.Children.Add(CoolingSelector("balance", _settings.CoolingBalance));
+        card.Children.Add(CoolingSelector("max", _settings.CoolingMax));
         card.Children.Add(Paragraph(
-            "Активная — сначала ускоряются вентиляторы, пассивная — сначала снижается частота. На многих ноутбуках параметр скрыт или игнорируется прошивкой. Исходные значения возвращает кнопка «Восстановить настройки Windows».",
+            L("Активная — сначала ускоряются вентиляторы, пассивная — сначала снижается частота. На многих ноутбуках параметр скрыт или игнорируется прошивкой. Исходные значения возвращает кнопка «Восстановить настройки Windows»."),
             12, false, "MutedBrush", new Thickness(0, 10, 0, 0)));
     }
 
-    private UIElement CoolingSelector(string label, string value, Action<string> change)
+    private UIElement CoolingSelector(string preset, string value)
     {
-        var row = new DockPanel { Margin = new Thickness(0, 10, 0, 0), LastChildFill = false };
-        row.Children.Add(Paragraph(label, 14, false, "MutedBrush"));
-        var combo = new ComboBox { Width = 180, HorizontalAlignment = HorizontalAlignment.Right };
-        foreach (var (key, name) in new[] { ("keep", "Не менять"), ("active", "Активная"), ("passive", "Пассивная") })
-            combo.Items.Add(new ComboBoxItem { Content = name, Tag = key });
-        combo.SelectedItem = combo.Items.OfType<ComboBoxItem>().FirstOrDefault(item => Equals(item.Tag, value));
-        combo.SelectionChanged += (_, _) =>
-        {
-            if (combo.SelectedItem is ComboBoxItem { Tag: string key }) change(key);
-        };
-        DockPanel.SetDock(combo, Dock.Right);
-        row.Children.Add(combo);
-        return row;
+        var options = new[] { ("keep", L("Не менять")), ("active", L("Активная")), ("passive", L("Пассивная")) };
+        return ChoiceRow(L("«{0}»", PresetName(preset)), options, value, key => SaveCooling(preset, key));
     }
 
     private void SaveCooling(string preset, string value)
@@ -633,7 +622,7 @@ public partial class MainWindow
             default: _settings.CoolingMax = value; break;
         }
         _store.Save(_settings);
-        AddHistory($"Политика охлаждения для «{Presets[preset].Name}»: {CoolingName(value)}", "blue");
+        AddHistory(L("Политика охлаждения для «{0}»: {1}", PresetName(preset), CoolingName(value)), "blue");
         if (value != "keep" && CurrentPresetKey() == preset) _ = ApplyExtrasNowAsync(PresetExtras(preset));
     }
 
@@ -643,7 +632,7 @@ public partial class MainWindow
         if (!TryParseNumber(input.Text, out var parsed))
         {
             input.Text = old.ToString(CultureInfo.InvariantCulture);
-            SetFooterWarning("Максимальное состояние процессора: введите число от 5 до 100");
+            SetFooterWarning(L("Максимальное состояние процессора: введите число от 5 до 100"));
             return;
         }
         var value = (int)Math.Clamp(Math.Round(parsed), 5, 100);
@@ -655,7 +644,9 @@ public partial class MainWindow
         else _settings.EcoMaxStateDc = value;
         var enabled = _settings.EcoMaxStateAc < 100 || _settings.EcoMaxStateDc < 100;
         _store.Save(_settings);
-        AddHistory($"Макс. состояние процессора в «Экономии» ({(ac ? "сеть" : "батарея")}): {value}%", "blue");
+        AddHistory(ac
+            ? L("Макс. состояние процессора в «Экономии» (сеть): {0}%", value)
+            : L("Макс. состояние процессора в «Экономии» (батарея): {0}%", value), "blue");
 
         if (wasEnabled && !enabled)
             _ = ApplyExtrasNowAsync(new PowerExtras(100, 100, null, null)); // функция выключена — возвращаем 100%
@@ -665,9 +656,10 @@ public partial class MainWindow
 
     // ---------- Общие элементы настроек ----------
 
+    /// <summary>Строка «подпись — поле для числа». Подпись занимает оставшуюся ширину и переносится.</summary>
     private TextBox NumberRow(StackPanel parent, string label, string value, Action<TextBox> commit)
     {
-        var row = new DockPanel { Margin = new Thickness(0, 10, 0, 0), LastChildFill = false };
+        var row = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
         var box = new TextBox
         {
             Text = value,
@@ -675,6 +667,7 @@ public partial class MainWindow
             Padding = new Thickness(8),
             Margin = new Thickness(10, 0, 0, 0),
             HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
         };
         box.LostFocus += (_, _) => commit(box);
         box.KeyDown += (_, keyEvent) => { if (keyEvent.Key == Key.Enter) commit(box); };
