@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Documents;
 
 namespace CPUBoostSwitch;
 
@@ -17,10 +18,11 @@ namespace CPUBoostSwitch;
 /// Переводы лежат в Localization/Strings.&lt;культура&gt;.json (встраиваются в exe):
 /// «русская строка»: «перевод». Чтобы добавить язык, достаточно скопировать
 /// Strings.en-US.json в Strings.xx-XX.json и перевести значения — в коде ничего менять не нужно.
+/// Полноту таблиц проверяет tools/check_l10n.py в CI.
 ///
 /// Ключи с {0}, {1}… — шаблоны: они работают и для F(), и для сообщений, собранных вне
 /// интерфейса (тексты исключений из PowerControl, UpdateService и т. п.) — их переводит Msg().
-/// Записи, начинающиеся с «_», — служебные (например, «_language» — название языка в списке).
+/// Записи, начинающиеся с «_», — служебные («_language» — название языка в списке).
 /// </summary>
 internal static class Loc
 {
@@ -45,6 +47,7 @@ internal static class Loc
 
     private static readonly Dictionary<string, (string Name, Table? Table)> Languages = Discover();
     private static readonly ConditionalWeakTable<DependencyObject, Entry> TextEntries = new();
+    private static readonly ConditionalWeakTable<DependencyObject, Entry> HeaderEntries = new();
     private static readonly ConditionalWeakTable<DependencyObject, Entry> ToolTipEntries = new();
     private static readonly object MissingLock = new();
     private static readonly SortedSet<string> Missing = new(StringComparer.Ordinal);
@@ -55,13 +58,13 @@ internal static class Loc
 
     /// <summary>Языки для списка в настройках: исходный русский и все встроенные таблицы перевода.</summary>
     public static IReadOnlyList<(string Code, string Name)> Available =>
-        Languages.Select(pair => (pair.Key, pair.Value.Name))
+        Languages.Select(pair => (Code: pair.Key, Name: pair.Value.Name))
             .OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
 
     public static bool IsAvailable(string? code) => code is not null && Languages.ContainsKey(code);
 
-    /// <summary>Вторая форма для строк с числами не нужна: тексты написаны так, чтобы не зависеть от склонения.</summary>
+    /// <summary>Включает язык по значению настройки («auto» или код культуры).</summary>
     public static void SetLanguage(string? setting)
     {
         var code = Resolve(setting);
@@ -69,7 +72,7 @@ internal static class Loc
         _table = Languages.TryGetValue(code, out var language) ? language.Table : null;
     }
 
-    /// <summary>Реальный язык для настройки «auto»: язык Windows, если для него есть перевод, иначе английский.</summary>
+    /// <summary>Реальный язык для «auto»: язык Windows, если для него есть перевод, иначе английский.</summary>
     public static string Resolve(string? setting)
     {
         if (setting is not null && setting != Auto && Languages.ContainsKey(setting)) return setting;
@@ -119,6 +122,9 @@ internal static class Loc
     private static string Translate(Table table, string text, int depth)
     {
         if (table.Exact.TryGetValue(text, out var exact)) return exact;
+        var trimmed = text.Trim();
+        if (trimmed.Length != text.Length && trimmed.Length > 0 && table.Exact.TryGetValue(trimmed, out var inner))
+            return text.Replace(trimmed, inner);
         if (depth > 3 || text.Length == 0) return text;
 
         if (text.Contains('\n'))
@@ -148,26 +154,39 @@ internal static class Loc
     }
 
     /// <summary>
-    /// Переводит тексты, заданные в XAML (TextBlock, содержимое кнопок, подсказки). Исходный текст
-    /// запоминается при первом проходе, поэтому язык можно переключать туда и обратно без перезапуска.
-    /// Если код сам изменил текст элемента, новый текст становится исходным.
+    /// Переводит тексты, заданные в XAML (TextBlock, Run, содержимое и заголовки элементов, подсказки).
+    /// Исходный текст запоминается при первом проходе, поэтому язык можно переключать туда и обратно
+    /// без перезапуска. Если код сам изменил текст элемента, новый текст становится исходным.
     /// </summary>
     public static void TranslateTree(DependencyObject root)
     {
         switch (root)
         {
-            case TextBlock block when !BindingOperations.IsDataBound(block, TextBlock.TextProperty):
-                Apply(block, TextEntries, block.Text, value => block.Text = value);
-                break;
-            case ContentControl control when control.Content is string content:
-                Apply(control, TextEntries, content, value => control.Content = value);
+            case TextBlock block when block.Inlines.Count == 0 || (block.Inlines.Count == 1 && block.Inlines.FirstInline is Run):
+                if (!BindingOperations.IsDataBound(block, TextBlock.TextProperty))
+                    Apply(block, TextEntries, block.Text, value => block.Text = value);
+                TranslateToolTip(block);
+                return; // единственный Run уже обработан вместе с TextBlock
+            case Run run:
+                if (!BindingOperations.IsDataBound(run, Run.TextProperty))
+                    Apply(run, TextEntries, run.Text, value => run.Text = value);
+                return;
+            case HeaderedContentControl headered when headered.Header is string header:
+                Apply(headered, HeaderEntries, header, value => headered.Header = value);
                 break;
         }
-        if (root is FrameworkElement element && element.ToolTip is string tip)
-            Apply(element, ToolTipEntries, tip, value => element.ToolTip = value);
+        if (root is ContentControl control && control.Content is string content)
+            Apply(control, TextEntries, content, value => control.Content = value);
+        TranslateToolTip(root);
 
         foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
             TranslateTree(child);
+    }
+
+    private static void TranslateToolTip(DependencyObject target)
+    {
+        if (target is FrameworkElement element && element.ToolTip is string tip)
+            Apply(element, ToolTipEntries, tip, value => element.ToolTip = value);
     }
 
     private static void Apply(DependencyObject target, ConditionalWeakTable<DependencyObject, Entry> entries, string current, Action<string> set)
@@ -193,8 +212,8 @@ internal static class Loc
     }
 
     /// <summary>
-    /// Пишет строки без перевода, встретившиеся за сеанс, в %LOCALAPPDATA%\CPUBoostSwitch\missing-translations.&lt;язык&gt;.txt —
-    /// готовый список для переводчиков.
+    /// Пишет строки без перевода, встретившиеся за сеанс, в
+    /// %LOCALAPPDATA%\CPUBoostSwitch\missing-translations.&lt;язык&gt;.json — готовый список для переводчиков.
     /// </summary>
     public static void WriteMissing()
     {

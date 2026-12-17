@@ -8,6 +8,18 @@ namespace CPUBoostSwitch;
 /// <summary>Страница «Мониторинг»: графики за 60 секунд, отметки событий и статистика за сессию.</summary>
 public partial class MainWindow
 {
+    // Ключ карточки (внутренний), заголовок и пояснение (исходный текст для локализации).
+    private static readonly (string Key, string Title, string Note)[] MonitorCards =
+    {
+        ("Загрузка процессора", "Загрузка процессора", "На основе времени работы системных потоков Windows"),
+        ("Датчик температуры", "Датчик температуры", "Точные датчики через LibreHardwareMonitor и PawnIO, иначе ACPI"),
+        ("Источник питания", "Источник питания", "Состояние адаптера питания"),
+        ("Активная схема", "Активная схема питания", "Схема питания Windows, используемая сейчас"),
+        ("Режим Boost", "Режим Boost (PERFBOOSTMODE)", "0 — выключен, 1 — включён, 2 — агрессивный, 3 — эффективный, 4 — эффективный агрессивный"),
+        ("Макс. состояние процессора", "Максимальное состояние процессора", "PROCTHROTTLEMAX активной схемы"),
+        ("Политика охлаждения", "Политика охлаждения системы", "SYSCOOLPOL активной схемы"),
+    };
+
     private readonly TelemetryHistory _telemetryHistory = new();
     private (int Ac, int Dc)? _chartModes;
     private SparklineChart? _temperatureChart;
@@ -20,10 +32,10 @@ public partial class MainWindow
 
     private void BuildMonitoringPage(StackPanel body)
     {
-        AddPageHeading(body, "Мониторинг процессора", "Показания обновляются каждые 0,5 секунды. Графики показывают последние 60 секунд.");
+        AddPageHeading(body, L("Мониторинг процессора"), L("Показания обновляются каждые 0,5 секунды. Графики показывают последние 60 секунд."));
 
-        var bar = new DockPanel { Margin = new Thickness(0, 0, 0, 10), LastChildFill = false };
-        var reset = new Button { Content = "Сбросить статистику", Style = (Style)FindResource("FlatButton") };
+        var bar = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var reset = new Button { Content = L("Сбросить статистику"), Style = (Style)FindResource("FlatButton"), Margin = new Thickness(10, 0, 0, 0) };
         reset.Click += (_, _) =>
         {
             _telemetryHistory.ResetStats();
@@ -36,35 +48,25 @@ public partial class MainWindow
         bar.Children.Add(_statsSince);
         body.Children.Add(bar);
 
-        (_temperatureNow, _temperatureChart, _temperatureStats) = BuildChartCard(body, "Температура",
-            "Пунктир — смена профиля или срабатывание термозащиты.", 5,
-            value => value.ToString("0", CultureInfo.CurrentCulture) + " °C");
-        (_frequencyNow, _frequencyChart, _frequencyStats) = BuildChartCard(body, "Частота",
-            "Базовая частота × «% Processor Performance», как в диспетчере задач.", 300, FormatGhz);
+        (_temperatureNow, _temperatureChart, _temperatureStats) = BuildChartCard(body, L("Температура"),
+            L("Пунктир — смена профиля или срабатывание термозащиты."), 5, FormatCelsius);
+        (_frequencyNow, _frequencyChart, _frequencyStats) = BuildChartCard(body, L("Частота"),
+            L("Базовая частота × «% Processor Performance», как в диспетчере задач."), 300, FormatGhz);
 
-        foreach (var (key, title, note) in new[]
-        {
-            ("Загрузка процессора", "Загрузка процессора", "На основе времени работы системных потоков Windows"),
-            ("Датчик температуры", "Датчик температуры", "Точные датчики через LibreHardwareMonitor и PawnIO, иначе ACPI"),
-            ("Источник питания", "Источник питания", "Состояние адаптера питания"),
-            ("Активная схема", "Активная схема питания", "Схема питания Windows, используемая сейчас"),
-            ("Режим Boost", "Режим Boost (PERFBOOSTMODE)", "0 — выключен, 1 — включён, 2 — агрессивный, 3 — эффективный, 4 — эффективный агрессивный"),
-            ("Макс. состояние процессора", "Максимальное состояние процессора", "PROCTHROTTLEMAX активной схемы"),
-            ("Политика охлаждения", "Политика охлаждения системы", "SYSCOOLPOL активной схемы"),
-        })
+        foreach (var (key, title, note) in MonitorCards)
         {
             var card = new Border { Style = (Style)FindResource("CardBorder"), Margin = new Thickness(0, 0, 0, 10) };
             var stack = new StackPanel();
-            stack.Children.Add(Paragraph(title, 14, true, "TextBrush"));
-            var value = Paragraph("Ожидание…", 20, true, "AccentBrush", new Thickness(0, 5, 0, 0));
+            stack.Children.Add(Paragraph(L(title), 14, true, "TextBrush"));
+            var value = Paragraph(L("Ожидание…"), 20, true, "AccentBrush", new Thickness(0, 5, 0, 0));
             stack.Children.Add(value);
-            stack.Children.Add(Paragraph(note, 12, false, "MutedBrush", new Thickness(0, 4, 0, 0)));
+            stack.Children.Add(Paragraph(L(note), 12, false, "MutedBrush", new Thickness(0, 4, 0, 0)));
             card.Child = stack;
             body.Children.Add(card);
             _monitorValues[key] = value;
         }
 
-        SetMonitorValue("Активная схема", _scheme?.Name ?? "Не определяется");
+        SetMonitorValue("Активная схема", SchemeDisplayName);
         SetMonitorValue("Датчик температуры", SensorLabel(TelemetryService.LastTemperatureSource));
         UpdatePowerMonitorValues();
         UpdateMonitoringCharts();
@@ -76,8 +78,9 @@ public partial class MainWindow
         var card = new Border { Style = (Style)FindResource("CardBorder"), Margin = new Thickness(0, 0, 0, 10) };
         var stack = new StackPanel();
 
-        var header = new DockPanel { LastChildFill = false };
+        var header = new DockPanel();
         var now = Paragraph("—", 22, true, "AccentBrush");
+        now.Margin = new Thickness(10, 0, 0, 0);
         DockPanel.SetDock(now, Dock.Right);
         header.Children.Add(now);
         var caption = Paragraph(title, 14, true, "TextBrush");
@@ -88,7 +91,7 @@ public partial class MainWindow
         var chart = new SparklineChart { Height = 110, Margin = new Thickness(0, 8, 0, 6), MinimumRange = minimumRange, FormatValue = format };
         stack.Children.Add(chart);
 
-        var stats = Paragraph("Нет данных", 13, false, "TextBrush");
+        var stats = Paragraph(L("Нет данных"), 13, false, "TextBrush");
         stack.Children.Add(stats);
         stack.Children.Add(Paragraph(note, 12, false, "MutedBrush", new Thickness(0, 4, 0, 0)));
         card.Child = stack;
@@ -108,7 +111,7 @@ public partial class MainWindow
         if (_temperatureChart is null || _frequencyChart is null) return;
         var samples = _telemetryHistory.Samples;
         var last = samples.Count > 0 ? samples[^1] : null;
-        if (_temperatureNow is not null) _temperatureNow.Text = last?.TemperatureC is double temperature ? $"{temperature:0} °C" : "—";
+        if (_temperatureNow is not null) _temperatureNow.Text = last?.TemperatureC is double temperature ? FormatCelsius(temperature) : "—";
         if (_frequencyNow is not null) _frequencyNow.Text = last?.FrequencyMhz is double frequency ? FormatGhz(frequency) : "—";
 
         var grid = (Brush)Resources["BorderBrush"];
@@ -119,19 +122,19 @@ public partial class MainWindow
         _frequencyChart.SetData(samples.Select(sample => (sample.Time, sample.FrequencyMhz)).ToList(), markers,
             (Brush)Resources["AccentBrush"], grid, text);
 
-        if (_temperatureStats is not null)
-            _temperatureStats.Text = StatsText(_telemetryHistory.Temperature, value => $"{value:0} °C");
-        if (_frequencyStats is not null)
-            _frequencyStats.Text = StatsText(_telemetryHistory.Frequency, FormatGhz);
+        if (_temperatureStats is not null) _temperatureStats.Text = StatsText(_telemetryHistory.Temperature, FormatCelsius);
+        if (_frequencyStats is not null) _frequencyStats.Text = StatsText(_telemetryHistory.Frequency, FormatGhz);
         if (_statsSince is not null)
-            _statsSince.Text = $"Статистика с {_telemetryHistory.StatsSince.ToLocalTime():HH:mm:ss} · замеров: {_telemetryHistory.Frequency.Count}";
+            _statsSince.Text = L("Статистика с {0:HH:mm:ss} · замеров: {1}", _telemetryHistory.StatsSince.ToLocalTime(), _telemetryHistory.Frequency.Count);
     }
 
     private static string StatsText(RunningStats stats, Func<double, string> format) => stats.Count == 0
-        ? "Нет данных"
-        : $"Мин {format(stats.Min)}  ·  Сред {format(stats.Average)}  ·  Макс {format(stats.Max)}";
+        ? L("Нет данных")
+        : L("Мин {0}  ·  Сред {1}  ·  Макс {2}", format(stats.Min), format(stats.Average), format(stats.Max));
 
-    private static string FormatGhz(double mhz) => (mhz / 1000d).ToString("0.00", CultureInfo.CurrentCulture) + " ГГц";
+    private static string FormatCelsius(double value) => value.ToString("0", CultureInfo.CurrentCulture) + " °C";
+
+    private static string FormatGhz(double mhz) => (mhz / 1000d).ToString("0.00", CultureInfo.CurrentCulture) + " " + L("ГГц");
 
     private void ReleaseMonitoringPage()
     {
@@ -157,12 +160,12 @@ public partial class MainWindow
             Color color;
             if (modes == (0, 0) && _thermalActive)
             {
-                label = "Термозащита";
+                label = L("Термозащита");
                 color = OsdRed;
             }
             else if (CurrentPresetKey() is { } preset)
             {
-                label = Presets[preset].Name;
+                label = PresetName(preset);
                 color = preset == "eco" ? OsdBlue : OsdGreen;
             }
             else

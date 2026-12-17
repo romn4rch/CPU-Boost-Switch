@@ -60,15 +60,21 @@ public partial class MainWindow
     private void BuildLanguageRow(StackPanel card)
     {
         var options = new List<(string Key, string Name)> { (Loc.Auto, L("Как в системе")) };
-        options.AddRange(Loc.Available);
+        options.AddRange(Loc.Available.Select(item => (item.Code, item.Name)));
         card.Children.Add(ChoiceRow("Язык / Language", options.ToArray(), _settings.Language, value =>
         {
             if (value == _settings.Language) return;
             _settings.Language = value;
             _store.Save(_settings);
-            ApplyLanguage();
-            var name = Loc.Available.FirstOrDefault(item => item.Code == Loc.Current).Name ?? Loc.Current;
-            AddHistory(L("Язык интерфейса: {0}", name), "blue");
+            // Страница настроек перестраивается целиком — делаем это после обработки события списка.
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                ApplyLanguage();
+                var name = Loc.Available.FirstOrDefault(item => item.Code == Loc.Current).Name ?? Loc.Current;
+                var message = L("Язык интерфейса: {0}", name);
+                AddHistory(message, "blue");
+                SetFooter(message);
+            }));
         }, 220));
     }
 }
