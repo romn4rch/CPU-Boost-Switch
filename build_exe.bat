@@ -10,7 +10,7 @@ if not exist "%DOTNET_EXE%" set "DOTNET_EXE=dotnet"
 
 "%DOTNET_EXE%" --list-sdks >nul 2>nul
 if errorlevel 1 (
-    echo .NET 10 SDK is required. Install it from https://<scrubbed-url-domain>/download/dotnet/10.0
+    echo .NET 10 SDK is required. Install it with: winget install Microsoft.DotNet.SDK.10
     pause
     exit /b 1
 )

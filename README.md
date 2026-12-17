@@ -32,7 +32,7 @@ cards, and rounded window corners on Windows 11.
 
 ## Installation
 
-Download from the [Releases](https://<scrubbed-url-domain>/romn4rch/CPU-Boost-Switch/releases) page:
+Download from the [Releases](../../releases) page:
 
 - `CPUBoostSwitch_Setup_<version>.exe` — installer (recommended).
 - `CPUBoostSwitch_Portable_<version>.exe` — single-file portable build.

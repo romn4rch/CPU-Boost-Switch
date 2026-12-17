@@ -14,6 +14,15 @@ public partial class App : Application
     private RegisteredWaitHandle? _showWait;
     private bool _errorDialogShown;
 
+    [STAThread]
+    public static void Main()
+    {
+        // Приложение запускается без App.xaml: окно создаётся в OnStartup
+        // только для первого экземпляра.
+        var app = new App();
+        app.Run();
+    }
+
     private static string CrashLogPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "CPUBoostSwitch", "crash.log");
