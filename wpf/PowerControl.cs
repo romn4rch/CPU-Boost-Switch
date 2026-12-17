@@ -8,9 +8,9 @@ using System.Text.RegularExpressions;
 namespace CPUBoostSwitch;
 
 /// <summary>
-/// Чтение и запись режима CPU Boost (PERFBOOSTMODE). Основной путь — WinAPI из powrprof.dll:
-/// без запуска процессов и мгновенно. powercfg.exe остаётся запасным вариантом на случай,
-/// если вызов WinAPI вернёт ошибку.
+/// Чтение и запись параметров процессора в схеме питания: PERFBOOSTMODE, PROCTHROTTLEMAX и SYSCOOLPOL.
+/// Основной путь — WinAPI из powrprof.dll: без запуска процессов и мгновенно. powercfg.exe остаётся
+/// запасным вариантом для режима Boost на случай, если вызов WinAPI вернёт ошибку.
 /// </summary>
 internal static class PowerControl
 {
@@ -21,6 +21,8 @@ internal static class PowerControl
     private const uint ErrorMoreData = 234;
     private static readonly Guid SubProcessorGuid = new(SubProcessor);
     private static readonly Guid BoostModeGuid = new(BoostMode);
+    private static readonly Guid ThrottleMaxGuid = new("bc5038f7-23e0-4960-96da-33abaf5935ec");
+    private static readonly Guid CoolingPolicyGuid = new("94d3a615-a899-4ac5-ae2b-e4d8f634367f");
     private static readonly Regex GuidPattern = new(@"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", RegexOptions.Compiled);
     private static readonly Regex HexPattern = new(@"0x([0-9a-fA-F]{8})", RegexOptions.Compiled);
     private static readonly Encoding OemEncoding = CreateOemEncoding();
@@ -105,6 +107,40 @@ internal static class PowerControl
         }
     }
 
+    /// <summary>Максимальное состояние процессора и политика охлаждения схемы. Недоступные значения — null.</summary>
+    public static PowerExtras ReadExtras(string scheme)
+    {
+        if (!Guid.TryParse(scheme, out var schemeGuid)) return PowerExtras.None;
+        return new PowerExtras(
+            ReadIndex(schemeGuid, ThrottleMaxGuid, true),
+            ReadIndex(schemeGuid, ThrottleMaxGuid, false),
+            ReadIndex(schemeGuid, CoolingPolicyGuid, true),
+            ReadIndex(schemeGuid, CoolingPolicyGuid, false));
+    }
+
+    /// <summary>
+    /// Записывает заданные (не null) значения и сразу применяет схему.
+    /// Возвращает текст предупреждения, если Windows не приняла часть параметров, иначе null.
+    /// </summary>
+    public static string? WriteExtras(string scheme, PowerExtras extras)
+    {
+        if (extras.IsEmpty) return null;
+        if (!Guid.TryParse(scheme, out var schemeGuid)) return "Не удалось определить схему питания для дополнительных параметров.";
+
+        var failed = new List<string>();
+        if (!TryWriteIndex(schemeGuid, ThrottleMaxGuid, true, extras.ThrottleAc)) failed.Add("макс. состояние процессора (сеть)");
+        if (!TryWriteIndex(schemeGuid, ThrottleMaxGuid, false, extras.ThrottleDc)) failed.Add("макс. состояние процессора (батарея)");
+        if (!TryWriteIndex(schemeGuid, CoolingPolicyGuid, true, extras.CoolingAc)) failed.Add("политика охлаждения (сеть)");
+        if (!TryWriteIndex(schemeGuid, CoolingPolicyGuid, false, extras.CoolingDc)) failed.Add("политика охлаждения (батарея)");
+
+        var activeGuid = schemeGuid;
+        try { PowerSetActiveScheme(IntPtr.Zero, ref activeGuid); } catch { }
+
+        return failed.Count == 0
+            ? null
+            : "Windows не приняла параметры: " + string.Join(", ", failed) + ". Возможно, на этом устройстве они не поддерживаются.";
+    }
+
     public static string OpenPowerSettingsUri => "ms-settings:powersleep";
 
     private static void WriteModes(string scheme, int ac, int dc)
@@ -114,6 +150,37 @@ internal static class PowerControl
         Run("powercfg.exe", $"/setacvalueindex {scheme} {SubProcessor} {BoostMode} {ac}");
         Run("powercfg.exe", $"/setdcvalueindex {scheme} {SubProcessor} {BoostMode} {dc}");
         Run("powercfg.exe", $"/setactive {scheme}");
+    }
+
+    private static int? ReadIndex(Guid schemeGuid, Guid setting, bool ac)
+    {
+        try
+        {
+            var subGroup = SubProcessorGuid;
+            var settingGuid = setting;
+            uint value;
+            var result = ac
+                ? PowerReadACValueIndex(IntPtr.Zero, ref schemeGuid, ref subGroup, ref settingGuid, out value)
+                : PowerReadDCValueIndex(IntPtr.Zero, ref schemeGuid, ref subGroup, ref settingGuid, out value);
+            if (result != ErrorSuccess) return null;
+            return (int)value;
+        }
+        catch { return null; }
+    }
+
+    private static bool TryWriteIndex(Guid schemeGuid, Guid setting, bool ac, int? value)
+    {
+        if (value is not { } number) return true;
+        try
+        {
+            var subGroup = SubProcessorGuid;
+            var settingGuid = setting;
+            var result = ac
+                ? PowerWriteACValueIndex(IntPtr.Zero, ref schemeGuid, ref subGroup, ref settingGuid, (uint)number)
+                : PowerWriteDCValueIndex(IntPtr.Zero, ref schemeGuid, ref subGroup, ref settingGuid, (uint)number);
+            return result == ErrorSuccess;
+        }
+        catch { return false; }
     }
 
     private static bool TryGetActiveSchemeNative(out PowerScheme scheme)
@@ -149,26 +216,19 @@ internal static class PowerControl
     private static bool TryReadModesNative(Guid schemeGuid, out (int Ac, int Dc) modes)
     {
         modes = default;
-        try
-        {
-            var subGroup = SubProcessorGuid;
-            var setting = BoostModeGuid;
-            if (PowerReadACValueIndex(IntPtr.Zero, ref schemeGuid, ref subGroup, ref setting, out var ac) != ErrorSuccess) return false;
-            if (PowerReadDCValueIndex(IntPtr.Zero, ref schemeGuid, ref subGroup, ref setting, out var dc) != ErrorSuccess) return false;
-            modes = ((int)ac, (int)dc);
-            return true;
-        }
-        catch { return false; }
+        var ac = ReadIndex(schemeGuid, BoostModeGuid, true);
+        var dc = ReadIndex(schemeGuid, BoostModeGuid, false);
+        if (ac is null || dc is null) return false;
+        modes = (ac.Value, dc.Value);
+        return true;
     }
 
     private static bool TryWriteModesNative(Guid schemeGuid, int ac, int dc)
     {
         try
         {
-            var subGroup = SubProcessorGuid;
-            var setting = BoostModeGuid;
-            if (PowerWriteACValueIndex(IntPtr.Zero, ref schemeGuid, ref subGroup, ref setting, (uint)ac) != ErrorSuccess) return false;
-            if (PowerWriteDCValueIndex(IntPtr.Zero, ref schemeGuid, ref subGroup, ref setting, (uint)dc) != ErrorSuccess) return false;
+            if (!TryWriteIndex(schemeGuid, BoostModeGuid, true, ac)) return false;
+            if (!TryWriteIndex(schemeGuid, BoostModeGuid, false, dc)) return false;
             // Повторная активация схемы применяет новые значения сразу.
             return PowerSetActiveScheme(IntPtr.Zero, ref schemeGuid) == ErrorSuccess;
         }
