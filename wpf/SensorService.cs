@@ -6,7 +6,7 @@ using LibreHardwareMonitor.Hardware;
 namespace CPUBoostSwitch;
 
 /// <summary>
-/// Точная температура процессора через LibreHardwareMonitorLib (CPU Package у Intel,
+/// Точная температура и мощность процессора через LibreHardwareMonitorLib (CPU Package у Intel,
 /// Tctl/Tdie у AMD). Для доступа к датчикам нужен подписанный драйвер PawnIO, который
 /// пользователь ставит по желанию. Без него возвращается null — и вызывающий код берёт ACPI.
 /// Объект Computer создаётся один раз; на каждом тике вызывается только Update() процессора.
@@ -24,10 +24,14 @@ internal static class SensorService
         "CPU Package", "Core (Tctl/Tdie)", "Core (Tdie)", "Tdie", "Core (Tctl)", "Tctl", "Core Max", "Core Average",
     };
 
+    // Мощность: Intel — «CPU Package», AMD — «Package».
+    private static readonly string[] PreferredPowerSensors = { "CPU Package", "Package" };
+
     private static readonly object Sync = new();
     private static Computer? _computer;
     private static IHardware? _cpu;
     private static bool _initFailed;
+    private static DateTime _lastUpdate = DateTime.MinValue;
 
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern IntPtr CreateFile(string fileName, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
@@ -56,6 +60,7 @@ internal static class SensorService
             try
             {
                 _cpu.Update();
+                _lastUpdate = DateTime.UtcNow;
                 var temperatures = _cpu.Sensors
                     .Where(sensor => sensor.SensorType == SensorType.Temperature
                                      && sensor.Value is float value && value > 1 && value < 125)
@@ -69,6 +74,53 @@ internal static class SensorService
                 }
                 var hottest = temperatures.OrderByDescending(sensor => sensor.Value).First();
                 return (Math.Round(hottest.Value!.Value, 1), hottest.Name);
+            }
+            catch (Exception error)
+            {
+                LastError = error.Message;
+                return (null, null);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Мощность CPU Package (Вт) и минимальный запас до TjMax (°C, датчики Intel «Distance to TjMax»).
+    /// Любое значение может быть null, если датчика нет. Update() не вызывается повторно, если
+    /// показания уже обновлялись за последнюю секунду (например, при чтении температуры).
+    /// </summary>
+    public static (double? Watts, double? TjMaxHeadroom) ReadCpuPower()
+    {
+        lock (Sync)
+        {
+            EnsureOpen();
+            if (_cpu is null) return (null, null);
+            try
+            {
+                if (DateTime.UtcNow - _lastUpdate > TimeSpan.FromSeconds(1))
+                {
+                    _cpu.Update();
+                    _lastUpdate = DateTime.UtcNow;
+                }
+
+                var power = _cpu.Sensors
+                    .Where(sensor => sensor.SensorType == SensorType.Power
+                                     && sensor.Value is float value && value > 0 && value < 1000)
+                    .ToList();
+                double? watts = null;
+                var package = PreferredPowerSensors
+                    .Select(name => power.FirstOrDefault(sensor => string.Equals(sensor.Name, name, StringComparison.OrdinalIgnoreCase)))
+                    .FirstOrDefault(sensor => sensor is not null)
+                    ?? power.FirstOrDefault(sensor => sensor.Name.Contains("Package", StringComparison.OrdinalIgnoreCase));
+                if (package?.Value is float packageWatts) watts = Math.Round(packageWatts, 1);
+
+                var distances = _cpu.Sensors
+                    .Where(sensor => sensor.SensorType == SensorType.Temperature
+                                     && sensor.Name.Contains("Distance to TjMax", StringComparison.OrdinalIgnoreCase)
+                                     && sensor.Value is float value && value >= 0 && value < 150)
+                    .Select(sensor => (double)sensor.Value!.Value)
+                    .ToList();
+                double? headroom = distances.Count > 0 ? distances.Min() : null;
+                return (watts, headroom);
             }
             catch (Exception error)
             {
@@ -118,6 +170,7 @@ internal static class SensorService
         try { _computer?.Close(); } catch { }
         _computer = null;
         _cpu = null;
+        _lastUpdate = DateTime.MinValue;
     }
 
     /// <summary>
