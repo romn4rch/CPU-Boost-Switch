@@ -434,5 +434,10 @@
   "Профиль «Максимум» (по умолчанию)": "“Maximum” profile (default)",
   "2 — Агрессивный": "2 — Aggressive",
   "4 — Эффективный агрессивный": "4 — Efficient aggressive",
-  "5 — Агрессивный, гарантированная частота": "5 — Aggressive at guaranteed frequency"
+  "5 — Агрессивный, гарантированная частота": "5 — Aggressive at guaranteed frequency",
+  "Профиль «{0}» сохранён и применится после завершения переопределения": "Profile “{0}” saved; it will apply when the override ends",
+  "Команда: профиль «{0}»": "Command: profile “{0}”",
+  "Применён профиль «{0}» из командной строки": "Applied profile “{0}” from the command line",
+  "Команда: режим Boost AC {0}, DC {1}": "Command: Boost mode AC {0}, DC {1}",
+  "Применён режим Boost из командной строки ({0}/{1})": "Applied Boost mode from the command line ({0}/{1})"
 }

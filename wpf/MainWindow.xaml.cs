@@ -73,6 +73,9 @@ public partial class MainWindow : Window
     private string _themeSignature = "";
     private DateTime _nextGameApplyAttempt = DateTime.MinValue;
     private DateTime _nextThermalRestoreAttempt = DateTime.MinValue;
+    private readonly TaskCompletionSource _initializationCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly string[] _commandLineArgs;
+    private string? _pendingPreset;
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int valueSize);
@@ -83,9 +86,10 @@ public partial class MainWindow : Window
     /// <summary>Окно сразу уходит в трей: запуск при входе в Windows или «Запускать свёрнутым».</summary>
     internal bool StartsHidden { get; }
 
-    public MainWindow()
+    public MainWindow(string[] commandLineArgs)
     {
         InitializeComponent();
+        _commandLineArgs = commandLineArgs;
         _settings = _store.Load();
         // Язык применяем до первого показа окна: тексты из XAML запоминаются как исходные.
         Loc.SetLanguage(_settings.Language);
@@ -146,6 +150,10 @@ public partial class MainWindow : Window
         _themeTimer.Start();
 
         if (_settings.CheckUpdates) _ = CheckForUpdatesOnStartupAsync();
+
+        _initializationCompleted.TrySetResult();
+        if (CommandLineCommand.TryParse(_commandLineArgs, out var command) && command.HasCommand)
+            Environment.ExitCode = await ExecuteCommandAsync(_commandLineArgs);
     }
 
     internal void ShowFromAnotherInstance() => ShowWindow();
@@ -518,6 +526,16 @@ public partial class MainWindow : Window
         if (!Presets.TryGetValue(name, out var preset)) return false;
         var modes = _settings.GetBoostModes(name);
         _manualBoostOverride = false;
+        _pendingPreset = null;
+        if (_gameWasRunning || _settings.GameOverride is not null || _thermalActive)
+        {
+            _settings.LastPreset = name;
+            if (name != "eco") _settings.LastBoostPreset = name;
+            _pendingPreset = name;
+            _store.Save(_settings);
+            AddHistory(L("Профиль «{0}» сохранён и применится после завершения переопределения", PresetName(name)), "blue");
+            return true;
+        }
         var applied = await ApplyModesAsync(modes.Ac, modes.Dc,
             description ?? L("Выбран режим «{0}»", PresetName(name)), name, quiet: quiet, extras: PresetExtras(name));
         if (applied && name != "eco" && _settings.LastBoostPreset != name)
@@ -527,6 +545,34 @@ public partial class MainWindow : Window
             _store.Save(_settings);
         }
         return applied;
+    }
+
+    internal async Task<int> ExecuteCommandAsync(string[] arguments)
+    {
+        await _initializationCompleted.Task;
+        if (!CommandLineCommand.TryParse(arguments, out var command)) return 1;
+        if (!command.HasCommand) return 0;
+
+        if (command.Profile is { } profile)
+        {
+            AddHistory(L("Команда: профиль «{0}»", PresetName(profile)), "blue");
+            if (!await ApplyPresetAsync(profile, L("Применён профиль «{0}» из командной строки", PresetName(profile)), quiet: true))
+                return 2;
+        }
+
+        if (command.BoostAc is not null || command.BoostDc is not null)
+        {
+            if (_modes is null) await RefreshPowerStateAsync();
+            if (_modes is not { } current) return 2;
+            var ac = command.BoostAc ?? current.Ac;
+            var dc = command.BoostDc ?? current.Dc;
+            AddHistory(L("Команда: режим Boost AC {0}, DC {1}", ac, dc), "blue");
+            if (!await ApplyModesAsync(ac, dc, L("Применён режим Boost из командной строки ({0}/{1})", ac, dc), quiet: true))
+                return 2;
+            _manualBoostOverride = true;
+            _pendingPreset = null;
+        }
+        return 0;
     }
 
     private async Task TogglePowerSideAsync(bool acSide)
@@ -655,7 +701,8 @@ public partial class MainWindow : Window
         // Игры из списка, полноэкранные приложения и задержка возврата — см. MainWindow.Automation.cs.
         await CheckBoostSourcesAsync();
 
-        if (!_gameWasRunning && _settings.AutoPower && telemetry.OnAc is { } onAc && _scheme is not null && !_applyBusy)
+        if (!_gameWasRunning && !_thermalActive && !_manualBoostOverride
+            && _settings.AutoPower && telemetry.OnAc is { } onAc && _scheme is not null && !_applyBusy)
         {
             var preset = onAc ? _settings.AutoAcProfile : _settings.AutoDcProfile;
             var key = $"{onAc}:{_scheme.Guid}";
@@ -737,6 +784,12 @@ public partial class MainWindow : Window
         _thermalActive = _settings.ThermalOverrides.Count > 0;
         _store.Save(_settings);
         await RefreshPowerStateAsync();
+        if (_pendingPreset is { } pending && !_thermalActive && !_gameWasRunning
+            && !_manualBoostOverride && _settings.GameOverride is null)
+        {
+            _pendingPreset = null;
+            await ApplyPresetAsync(pending);
+        }
     }
 
     private async Task ApplyStartupProfileAsync()

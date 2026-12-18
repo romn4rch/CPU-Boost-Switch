@@ -254,6 +254,12 @@ public partial class MainWindow
             await RefreshPowerStateAsync();
         }
         finally { _gameRestoreBusy = false; }
+        if (_pendingPreset is { } pending && !_thermalActive && !_gameWasRunning
+            && !_manualBoostOverride && _settings.GameOverride is null)
+        {
+            _pendingPreset = null;
+            await ApplyPresetAsync(pending);
+        }
     }
 
     private async Task RecoverGameOverrideAsync()
