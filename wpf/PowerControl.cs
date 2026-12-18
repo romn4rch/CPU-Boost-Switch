@@ -300,10 +300,11 @@ internal sealed class TelemetryService
     private static ManagementScope? _wmiScope;
     private static bool _thermalUnsupported;
     private static bool _performanceUnsupported;
-    private static (double? FrequencyMhz, double? TemperatureC) _lastWmi;
+    private static (double? FrequencyMhz, double? TemperatureC, double? PackagePowerW, double? TjMaxC) _lastWmi;
 
     /// <summary>Использовать точные датчики (LibreHardwareMonitor + PawnIO), если они доступны.</summary>
     public static volatile bool PreferPreciseSensors = true;
+    public static volatile bool CollectPackagePower;
 
     /// <summary>Откуда взята последняя температура: «CPU Package», «ACPI» и т. п.</summary>
     public static string? LastTemperatureSource { get; private set; }
@@ -341,8 +342,9 @@ internal sealed class TelemetryService
     {
         var load = ReadLoad();
         var onAc = ReadOnAc();
-        var (frequency, temperature) = await Task.Run(ReadWmi).ConfigureAwait(false);
-        return new CpuTelemetry(load, frequency, temperature, onAc, LastTemperatureSource);
+        var readings = await Task.Run(ReadWmi).ConfigureAwait(false);
+        return new CpuTelemetry(load, readings.FrequencyMhz, readings.TemperatureC, onAc, LastTemperatureSource,
+            readings.PackagePowerW, readings.TjMaxC);
     }
 
     /// <summary>Источник питания без WMI и без внешних процессов.</summary>
@@ -352,33 +354,33 @@ internal sealed class TelemetryService
         return power.AcLineStatus switch { 0 => false, 1 => true, _ => null };
     }
 
-    public static (double? FrequencyMhz, double? TemperatureC) ReadWmi()
+    public static (double? FrequencyMhz, double? TemperatureC, double? PackagePowerW, double? TjMaxC) ReadWmi()
     {
         // Если предыдущий опрос ещё идёт (тики по 500 мс), не ставим запросы в очередь,
         // а возвращаем последние известные значения.
         if (!Monitor.TryEnter(WmiLock)) return _lastWmi;
         try
         {
-            _lastWmi = (ReadFrequency(), ReadTemperature());
+            var sensors = ReadTemperature(CollectPackagePower);
+            _lastWmi = (ReadFrequency(), sensors.TemperatureC, sensors.PackagePowerW, sensors.TjMaxC);
             return _lastWmi;
         }
         finally { Monitor.Exit(WmiLock); }
     }
 
-    private static double? ReadTemperature()
+    private static CpuSensorReadings ReadTemperature(bool collectPackagePower)
     {
-        if (PreferPreciseSensors)
+        var sensors = PreferPreciseSensors || collectPackagePower
+            ? SensorService.ReadCpuReadings(collectPackagePower)
+            : default;
+        if (PreferPreciseSensors && sensors.TemperatureC is not null)
         {
-            var (precise, sensor) = SensorService.ReadCpuTemperature();
-            if (precise is not null)
-            {
-                LastTemperatureSource = sensor;
-                return precise;
-            }
+            LastTemperatureSource = sensors.TemperatureSensor;
+            return sensors;
         }
         var acpi = ReadAcpiTemperature();
         LastTemperatureSource = acpi is null ? null : "ACPI";
-        return acpi;
+        return sensors with { TemperatureC = acpi, TemperatureSensor = acpi is null ? null : "ACPI" };
     }
 
     private static double? ReadFrequency()

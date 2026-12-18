@@ -442,5 +442,14 @@
   "Применён режим Boost из командной строки ({0}/{1})": "Applied Boost mode from the command line ({0}/{1})",
   "Цикл профилей": "Cycle profiles",
   "Горячая клавиша: цикл профилей — «{0}»": "Hotkey: cycle profiles — “{0}”",
-  "Выбран профиль «{0}»": "Selected profile “{0}”"
+  "Выбран профиль «{0}»": "Selected profile “{0}”",
+  "Мощность пакета процессора": "CPU package power",
+  "Мощность CPU Package по данным LibreHardwareMonitor": "CPU Package power reported by LibreHardwareMonitor",
+  "Возможный троттлинг": "Possible throttling",
+  "Температура у TjMax при частоте ниже среднего за сеанс": "Temperature near TjMax while clock is below the session average",
+  "{0:0.0} Вт": "{0:0.0} W",
+  "н/д": "N/A",
+  "Возможен троттлинг": "Possible throttling",
+  "Не обнаружен": "Not detected",
+  "0 — выключен, 1 — включён, 2 — агрессивный, 3 — эффективный, 4 — эффективный агрессивный, 5–6 — гарантированная частота": "0 — disabled, 1 — enabled, 2 — aggressive, 3 — efficient, 4 — efficient aggressive, 5–6 — guaranteed frequency"
 }

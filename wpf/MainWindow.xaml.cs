@@ -630,6 +630,7 @@ public partial class MainWindow : Window
         _telemetryBusy = true;
         try
         {
+            TelemetryService.CollectPackagePower = IsVisible && WindowState != WindowState.Minimized;
             var telemetry = await TelemetryService.ReadAsync();
             _lastTelemetry = telemetry;
             ShowTelemetry(telemetry);
@@ -658,6 +659,17 @@ public partial class MainWindow : Window
         SetMonitorValue("Датчик температуры", SensorLabel(telemetry.TemperatureSource));
         SetMonitorValue("Источник питания", PowerSourceText(telemetry.OnAc, L("Не определяется")));
         SetMonitorValue("Активная схема", SchemeDisplayName);
+        SetMonitorValue("Мощность пакета процессора",
+            telemetry.PackagePowerW is { } power ? L("{0:0.0} Вт", power) : L("н/д"));
+        var stats = _telemetryHistory.Frequency;
+        var possibleThrottling = telemetry.TemperatureC is { } currentTemperature
+                                 && telemetry.FrequencyMhz is { } currentFrequency
+                                 && stats.Count > 0
+            ? currentTemperature >= (telemetry.TjMaxC ?? 100) - 5 && currentFrequency < stats.Average
+                ? L("Возможен троттлинг")
+                : L("Не обнаружен")
+            : L("н/д");
+        SetMonitorValue("Возможный троттлинг", possibleThrottling);
     }
 
     private void SetMonitorValue(string key, string value)

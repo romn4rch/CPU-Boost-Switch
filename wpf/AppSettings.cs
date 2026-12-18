@@ -370,4 +370,6 @@ internal sealed record PowerExtras(int? ThrottleAc, int? ThrottleDc, int? Coolin
 }
 
 internal sealed record PowerScheme(string Guid, string Name);
-internal sealed record CpuTelemetry(double? Load, double? FrequencyMhz, double? TemperatureC, bool? OnAc, string? TemperatureSource = null);
+internal sealed record CpuTelemetry(
+    double? Load, double? FrequencyMhz, double? TemperatureC, bool? OnAc,
+    string? TemperatureSource = null, double? PackagePowerW = null, double? TjMaxC = null);

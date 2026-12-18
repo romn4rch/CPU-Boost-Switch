@@ -49,10 +49,16 @@ internal static class SensorService
 
     public static (double? Celsius, string? Sensor) ReadCpuTemperature()
     {
+        var readings = ReadCpuReadings(false);
+        return (readings.TemperatureC, readings.TemperatureSensor);
+    }
+
+    public static CpuSensorReadings ReadCpuReadings(bool includePower)
+    {
         lock (Sync)
         {
             EnsureOpen();
-            if (_cpu is null) return (null, null);
+            if (_cpu is null) return default;
             try
             {
                 _cpu.Update();
@@ -60,20 +66,47 @@ internal static class SensorService
                     .Where(sensor => sensor.SensorType == SensorType.Temperature
                                      && sensor.Value is float value && value > 1 && value < 125)
                     .ToList();
-                if (temperatures.Count == 0) return (null, null);
 
+                double? temperature = null;
+                string? temperatureSensor = null;
                 foreach (var name in PreferredSensors)
                 {
                     var match = temperatures.FirstOrDefault(sensor => string.Equals(sensor.Name, name, StringComparison.OrdinalIgnoreCase));
-                    if (match?.Value is float preferred) return (Math.Round(preferred, 1), match.Name);
+                    if (match?.Value is float preferred)
+                    {
+                        temperature = Math.Round(preferred, 1);
+                        temperatureSensor = match.Name;
+                        break;
+                    }
                 }
-                var hottest = temperatures.OrderByDescending(sensor => sensor.Value).First();
-                return (Math.Round(hottest.Value!.Value, 1), hottest.Name);
+                if (temperature is null && temperatures.Count > 0)
+                {
+                    var hottest = temperatures.OrderByDescending(sensor => sensor.Value).First();
+                    temperature = Math.Round(hottest.Value!.Value, 1);
+                    temperatureSensor = hottest.Name;
+                }
+
+                double? packagePower = null, tjMax = null;
+                if (includePower)
+                {
+                    var powerSensor = _cpu.Sensors.FirstOrDefault(sensor =>
+                        sensor.SensorType == SensorType.Power
+                        && sensor.Name.Contains("Package", StringComparison.OrdinalIgnoreCase)
+                        && sensor.Value is float power && power is >= 0 and <= 1000);
+                    if (powerSensor?.Value is float watts) packagePower = Math.Round(watts, 1);
+
+                    var tjMaxSensor = temperatures.FirstOrDefault(sensor =>
+                        sensor.Name.Contains("TjMax", StringComparison.OrdinalIgnoreCase)
+                        || sensor.Name.Contains("Tj Max", StringComparison.OrdinalIgnoreCase));
+                    if (tjMaxSensor?.Value is float limit && limit is >= 60 and <= 125)
+                        tjMax = Math.Round(limit, 1);
+                }
+                return new CpuSensorReadings(temperature, temperatureSensor, packagePower, tjMax);
             }
             catch (Exception error)
             {
                 LastError = error.Message;
-                return (null, null);
+                return default;
             }
         }
     }
@@ -191,6 +224,9 @@ internal static class SensorService
         catch { }
     }
 }
+
+internal readonly record struct CpuSensorReadings(
+    double? TemperatureC, string? TemperatureSensor, double? PackagePowerW, double? TjMaxC);
 
 internal enum PawnIoInstallResult
 {
