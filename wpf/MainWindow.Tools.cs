@@ -15,12 +15,21 @@ public partial class MainWindow
 {
     private const int HotkeyBaseId = 0xB001;
 
-    private static readonly string[] HotkeyActionKeys = { "eco", "balance", "max", "toggle" };
+    private static readonly string[] HotkeyActionKeys = { "eco", "balance", "max", "toggle", "cycle" };
+
+    /// <summary>Порядок профилей для «по кругу».</summary>
+    private static readonly string[] CycleOrder = { "eco", "balance", "max" };
 
     /// <summary>Действие → локализованный текст ошибки последней регистрации (null — успешно).</summary>
     private readonly Dictionary<string, string?> _hotkeyErrors = new();
 
-    private static string HotkeyLabel(string action) => action == "toggle" ? L("Boost вкл/выкл") : PresetName(action);
+    private static string HotkeyLabel(string action) => action switch
+    {
+        "toggle" => L("Boost вкл/выкл"),
+        // «Экономия → Баланс → Максимум → …» из уже переведённых названий профилей.
+        "cycle" => string.Join(" → ", CycleOrder.Select(PresetName)) + " → …",
+        _ => PresetName(action),
+    };
 
     private static (string Key, string Name)[] OsdCorners() => new[]
     {
@@ -109,8 +118,12 @@ public partial class MainWindow
 
     private void RunHotkeyAction(string action)
     {
-        if (action == "toggle") _ = HotkeyToggleAsync();
-        else _ = HotkeyPresetAsync(action);
+        switch (action)
+        {
+            case "toggle": _ = HotkeyToggleAsync(); break;
+            case "cycle": _ = HotkeyCycleAsync(); break;
+            default: _ = HotkeyPresetAsync(action); break;
+        }
     }
 
     private async Task HotkeyPresetAsync(string preset)
@@ -130,6 +143,29 @@ public partial class MainWindow
         if (_modes is null) await RefreshPowerStateAsync();
         var boostOff = _modes is { } modes && modes.Ac == 0 && modes.Dc == 0;
         await HotkeyPresetAsync(boostOff ? _settings.LastBoostPreset : "eco");
+    }
+
+    /// <summary>
+    /// Экономия → Баланс → Максимум → Экономия. Текущий профиль определяется по фактическим
+    /// режимам; если они не совпадают ни с одним профилем (игра, --boost) — по последнему выбранному.
+    /// Профиль с теми же значениями, что сейчас, пропускается, чтобы нажатие всегда что-то меняло.
+    /// </summary>
+    private async Task HotkeyCycleAsync()
+    {
+        if (_modes is null) await RefreshPowerStateAsync();
+        var current = (_modes is { } modes ? PresetKeyFor(modes) : null) ?? _settings.LastPreset;
+        var index = Array.IndexOf(CycleOrder, current);
+        var next = CycleOrder[(index + 1) % CycleOrder.Length];
+        if (_modes is { } now)
+        {
+            for (var step = 1; step < CycleOrder.Length; step++)
+            {
+                var candidate = CycleOrder[(index + step + CycleOrder.Length) % CycleOrder.Length];
+                var preset = Presets[candidate];
+                if ((preset.Ac, preset.Dc) != now) { next = candidate; break; }
+            }
+        }
+        await HotkeyPresetAsync(next);
     }
 
     private string HotkeyText(string action) =>
@@ -478,7 +514,7 @@ public partial class MainWindow
         static string Cooling(int? value) => value switch { 1 => "active", 0 => "passive", _ => "-" };
         static string Action(string action) => action switch
         {
-            "eco" => "Economy", "balance" => "Balanced", "max" => "Maximum", _ => "Boost toggle",
+            "eco" => "Economy", "balance" => "Balanced", "max" => "Maximum", "cycle" => "Cycle profiles", _ => "Boost toggle",
         };
 
         var builder = new StringBuilder();
@@ -500,6 +536,7 @@ public partial class MainWindow
         }
         builder.AppendLine($"Power plan: {_scheme?.Name ?? "-"} ({_scheme?.Guid ?? "-"})");
         builder.AppendLine(_modes is { } modes ? $"PERFBOOSTMODE: AC {modes.Ac}, DC {modes.Dc}" : "PERFBOOSTMODE: -");
+        builder.AppendLine($"Profiles (AC/DC): Economy {_settings.BoostEcoAc}/{_settings.BoostEcoDc}, Balanced {_settings.BoostBalanceAc}/{_settings.BoostBalanceDc}, Maximum {_settings.BoostMaxAc}/{_settings.BoostMaxDc}");
         var extras = _extras ?? PowerExtras.None;
         builder.AppendLine($"PROCTHROTTLEMAX: AC {Percent(extras.ThrottleAc)}, DC {Percent(extras.ThrottleDc)}; SYSCOOLPOL: AC {Cooling(extras.CoolingAc)}, DC {Cooling(extras.CoolingDc)}");
         if (_powerStateError is { } powerError) builder.AppendLine($"Power plan error: {powerError}");
@@ -518,7 +555,7 @@ public partial class MainWindow
             });
             builder.AppendLine("Hotkeys: " + string.Join("; ", hotkeys));
         }
-        builder.AppendLine($"Automation: power source {OnOff(_settings.AutoPower)}, thermal {OnOff(_settings.ThermalEnabled)} ({_settings.ThermalLimit.ToString("0.#", CultureInfo.InvariantCulture)}/{_settings.ThermalRestore.ToString("0.#", CultureInfo.InvariantCulture)} C), game profile {OnOff(_settings.GameEnabled)} ({_settings.GamePaths.Count} games), fullscreen {OnOff(_settings.FullscreenAuto)}, return delay {_settings.ReturnDelaySeconds} s");
+        builder.AppendLine($"Automation: power source {OnOff(_settings.AutoPower)}, thermal {OnOff(_settings.ThermalEnabled)} ({_settings.ThermalLimit.ToString("0.#", CultureInfo.InvariantCulture)}/{_settings.ThermalRestore.ToString("0.#", CultureInfo.InvariantCulture)} C), game profile {OnOff(_settings.GameEnabled)} ({_settings.GamePaths.Count} games, {_settings.GameBoostModes.Count} with own mode), fullscreen {OnOff(_settings.FullscreenAuto)}, return delay {_settings.ReturnDelaySeconds} s");
         builder.AppendLine($"Startup: {OnOff(_settings.ApplyStartup)}; minimized: {OnOff(_settings.StartMinimized)}; OSD: {OnOff(_settings.OsdEnabled)} ({_settings.OsdCorner}, {_settings.OsdDuration.ToString("0.0", CultureInfo.InvariantCulture)} s)");
         return builder.ToString();
     }

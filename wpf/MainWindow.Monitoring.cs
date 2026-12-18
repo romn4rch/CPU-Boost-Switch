@@ -2,17 +2,23 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace CPUBoostSwitch;
 
 /// <summary>Страница «Мониторинг»: графики за 60 секунд, отметки событий и статистика за сессию.</summary>
 public partial class MainWindow
 {
+    private const string PowerCardKey = "Мощность процессора";
+    private const string ThrottleCardKey = "Тепловой троттлинг";
+
     // Ключ карточки (внутренний), заголовок и пояснение (исходный текст для локализации).
     private static readonly (string Key, string Title, string Note)[] MonitorCards =
     {
         ("Загрузка процессора", "Загрузка процессора", "На основе времени работы системных потоков Windows"),
         ("Датчик температуры", "Датчик температуры", "Точные датчики через LibreHardwareMonitor и PawnIO, иначе ACPI"),
+        (PowerCardKey, "Мощность процессора", "CPU Package по данным LibreHardwareMonitor (нужен драйвер PawnIO). Обновляется раз в 1,5 с, только пока открыта эта страница."),
+        (ThrottleCardKey, "Тепловой троттлинг", "Оценка: под нагрузкой температура в пределах 5 °C от TjMax (без датчика — от 100 °C) и частота ниже 90% от максимума за сессию. Ограничения по мощности (PL1/PL2) не определяются."),
         ("Источник питания", "Источник питания", "Состояние адаптера питания"),
         ("Активная схема", "Активная схема питания", "Схема питания Windows, используемая сейчас"),
         ("Режим Boost", "Режим Boost (PERFBOOSTMODE)", "0 — выключен, 1 — включён, 2 — агрессивный, 3 — эффективный, 4 — эффективный агрессивный"),
@@ -29,6 +35,9 @@ public partial class MainWindow
     private TextBlock? _temperatureStats;
     private TextBlock? _frequencyStats;
     private TextBlock? _statsSince;
+    private DispatcherTimer? _powerTimer;
+    private bool _powerBusy;
+    private int _throttleHits;
 
     private void BuildMonitoringPage(StackPanel body)
     {
@@ -70,6 +79,7 @@ public partial class MainWindow
         SetMonitorValue("Датчик температуры", SensorLabel(TelemetryService.LastTemperatureSource));
         UpdatePowerMonitorValues();
         UpdateMonitoringCharts();
+        StartPowerPolling();
     }
 
     private (TextBlock Now, SparklineChart Chart, TextBlock Stats) BuildChartCard(
@@ -138,6 +148,9 @@ public partial class MainWindow
 
     private void ReleaseMonitoringPage()
     {
+        _powerTimer?.Stop();
+        _powerTimer = null;
+        _throttleHits = 0;
         _temperatureChart = null;
         _frequencyChart = null;
         _temperatureNow = null;
@@ -145,6 +158,71 @@ public partial class MainWindow
         _temperatureStats = null;
         _frequencyStats = null;
         _statsSince = null;
+    }
+
+    // ---------- Мощность и возможный троттлинг ----------
+
+    /// <summary>
+    /// Отдельный таймер раз в 1,5 с — только пока открыта страница «Мониторинг». Если окно свёрнуто
+    /// в трей, тики пропускаются, и датчики мощности не опрашиваются.
+    /// </summary>
+    private void StartPowerPolling()
+    {
+        _powerTimer?.Stop();
+        _throttleHits = 0;
+        _powerTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+        _powerTimer.Tick += async (_, _) => await RefreshPowerReadingAsync();
+        _powerTimer.Start();
+        _ = RefreshPowerReadingAsync();
+    }
+
+    private async Task RefreshPowerReadingAsync()
+    {
+        if (_powerBusy || !IsVisible || WindowState == WindowState.Minimized || _activePage != "monitoring") return;
+        _powerBusy = true;
+        try
+        {
+            // В режиме ACPI библиотека LibreHardwareMonitor не используется — мощность недоступна.
+            (double? Watts, double? TjMaxHeadroom) reading = TelemetryService.PreferPreciseSensors
+                ? await Task.Run(SensorService.ReadCpuPower)
+                : (null, null);
+            if (_activePage != "monitoring") return;
+            SetMonitorValue(PowerCardKey, reading.Watts is double watts
+                ? L("{0} Вт", watts.ToString("0.0", CultureInfo.CurrentCulture))
+                : L("н/д"));
+            ShowThrottleState(reading.TjMaxHeadroom);
+        }
+        catch (Exception error)
+        {
+            App.WriteCrashLog("Power sensor", error);
+        }
+        finally { _powerBusy = false; }
+    }
+
+    /// <summary>
+    /// Эвристика, а не флаг процессора: под нагрузкой (≥ 50%) температура в пределах 5 °C от TjMax
+    /// и частота ниже 90% от максимума за сессию. Без датчика запаса до TjMax берётся 100 °C.
+    /// Срабатывает после двух подряд подозрительных замеров, чтобы не мигать от одиночных скачков.
+    /// </summary>
+    private void ShowThrottleState(double? tjMaxHeadroom)
+    {
+        if (!_monitorValues.TryGetValue(ThrottleCardKey, out var target)) return;
+        var telemetry = _lastTelemetry;
+        if (telemetry?.TemperatureC is not double temperature || telemetry.FrequencyMhz is not double frequency)
+        {
+            _throttleHits = 0;
+            target.Text = L("н/д");
+            target.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+            return;
+        }
+
+        var headroom = tjMaxHeadroom ?? 100 - temperature;
+        var sessionMax = _telemetryHistory.Frequency.Count > 0 ? Math.Max(_telemetryHistory.Frequency.Max, frequency) : frequency;
+        var suspicious = headroom <= 5 && (telemetry.Load ?? 0) >= 50 && frequency < sessionMax * 0.9;
+        _throttleHits = suspicious ? Math.Min(_throttleHits + 1, 10) : 0;
+        var throttling = _throttleHits >= 2;
+        target.Text = throttling ? L("Возможный троттлинг") : L("Не обнаружен");
+        target.SetResourceReference(TextBlock.ForegroundProperty, throttling ? "BadBrush" : "AccentBrush");
     }
 
     /// <summary>

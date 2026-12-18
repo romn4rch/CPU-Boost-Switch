@@ -15,13 +15,20 @@ internal sealed class AppSettings
         "video.ui", "microsoft.media.player", "powerpnt", "explorer", "applicationframehost",
     };
 
-    /// <summary>Горячие клавиши по умолчанию. Пустая строка в настройках — действие без горячей клавиши.</summary>
+    /// <summary>Режимы PERFBOOSTMODE, которые можно назначить отдельной игре.</summary>
+    public static readonly int[] AllowedGameBoostModes = { 2, 4, 5 };
+
+    /// <summary>
+    /// Горячие клавиши по умолчанию. Пустая строка в настройках — действие без горячей клавиши.
+    /// «По кругу» (cycle) по умолчанию не назначена, чтобы не занимать сочетание без спроса.
+    /// </summary>
     public static readonly IReadOnlyDictionary<string, string> DefaultHotkeys = new Dictionary<string, string>
     {
         ["eco"] = "Ctrl+Alt+1",
         ["balance"] = "Ctrl+Alt+2",
         ["max"] = "Ctrl+Alt+3",
         ["toggle"] = "Ctrl+Alt+B",
+        ["cycle"] = "",
     };
 
     [JsonPropertyName("language")] public string Language { get; set; } = Loc.Auto;
@@ -31,6 +38,14 @@ internal sealed class AppSettings
     [JsonPropertyName("history")] public List<HistoryEntry> History { get; set; } = new();
     [JsonPropertyName("last_preset")] public string LastPreset { get; set; } = "balance";
     [JsonPropertyName("last_boost_preset")] public string LastBoostPreset { get; set; } = "max";
+    // Режим PERFBOOSTMODE (0–6) для каждого профиля. Значения по умолчанию совпадают с 3.2,
+    // поэтому после обновления профили работают так же, пока пользователь их не изменит.
+    [JsonPropertyName("boost_eco_ac")] public int BoostEcoAc { get; set; } = 0;
+    [JsonPropertyName("boost_eco_dc")] public int BoostEcoDc { get; set; } = 0;
+    [JsonPropertyName("boost_balance_ac")] public int BoostBalanceAc { get; set; } = 2;
+    [JsonPropertyName("boost_balance_dc")] public int BoostBalanceDc { get; set; } = 0;
+    [JsonPropertyName("boost_max_ac")] public int BoostMaxAc { get; set; } = 2;
+    [JsonPropertyName("boost_max_dc")] public int BoostMaxDc { get; set; } = 2;
     [JsonPropertyName("auto_power")] public bool AutoPower { get; set; }
     [JsonPropertyName("thermal_enabled")] public bool ThermalEnabled { get; set; }
     [JsonPropertyName("thermal_limit")] public double ThermalLimit { get; set; } = 85;
@@ -45,6 +60,8 @@ internal sealed class AppSettings
     [JsonPropertyName("auto_dc_profile")] public string AutoDcProfile { get; set; } = "eco";
     [JsonPropertyName("game_enabled")] public bool GameEnabled { get; set; }
     [JsonPropertyName("game_paths")] public List<string> GamePaths { get; set; } = new();
+    /// <summary>Собственный режим Boost игры (путь → 2, 4 или 5). Нет записи — профиль «Максимум».</summary>
+    [JsonPropertyName("game_boost_modes")] public Dictionary<string, int> GameBoostModes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Устаревшее поле 3.1 (одна игра). Переносится в GamePaths и больше не сохраняется.</summary>
     [JsonPropertyName("game_path")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -85,6 +102,14 @@ internal sealed class AppSettings
             ThermalRestore = Math.Max(50, ThermalLimit - 10);
         LastUpdateCheck ??= "";
 
+        // PERFBOOSTMODE: допустимы только официальные значения 0–6.
+        BoostEcoAc = Math.Clamp(BoostEcoAc, 0, 6);
+        BoostEcoDc = Math.Clamp(BoostEcoDc, 0, 6);
+        BoostBalanceAc = Math.Clamp(BoostBalanceAc, 0, 6);
+        BoostBalanceDc = Math.Clamp(BoostBalanceDc, 0, 6);
+        BoostMaxAc = Math.Clamp(BoostMaxAc, 0, 6);
+        BoostMaxDc = Math.Clamp(BoostMaxDc, 0, 6);
+
         // Горячие клавиши: только известные действия; недостающие заполняются значениями по умолчанию.
         var hotkeys = new Dictionary<string, string>();
         foreach (var (action, fallback) in DefaultHotkeys)
@@ -103,6 +128,20 @@ internal sealed class AppSettings
             .Select(path => path.Trim().Trim('"'))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+
+        // Режимы игр: только игры из списка и только разрешённые значения; сравнение путей без учёта регистра.
+        var gameModes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (GameBoostModes is not null)
+        {
+            foreach (var (rawPath, mode) in GameBoostModes)
+            {
+                if (string.IsNullOrWhiteSpace(rawPath) || !AllowedGameBoostModes.Contains(mode)) continue;
+                var path = rawPath.Trim().Trim('"');
+                var listed = GamePaths.FirstOrDefault(game => string.Equals(game, path, StringComparison.OrdinalIgnoreCase));
+                if (listed is not null) gameModes[listed] = mode;
+            }
+        }
+        GameBoostModes = gameModes;
 
         FullscreenExclusions ??= new List<string>(DefaultFullscreenExclusions);
         FullscreenExclusions = FullscreenExclusions
@@ -294,6 +333,14 @@ internal sealed class GameSnapshot : PowerSnapshot
 {
     [JsonPropertyName("scheme")] public string Scheme { get; set; } = "";
     [JsonPropertyName("game")] public string Game { get; set; } = "";
+    /// <summary>
+    /// Режимы, которые включил игровой профиль. По ним после игры проверяется, не сменил ли
+    /// пользователь режим вручную. Нет значения (снимок из 3.2) — игровой режим был 2/2.
+    /// </summary>
+    [JsonPropertyName("target_ac")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? TargetAc { get; set; }
+    [JsonPropertyName("target_dc")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? TargetDc { get; set; }
+
+    [JsonIgnore] public (int Ac, int Dc) Target => (TargetAc ?? 2, TargetDc ?? 2);
 }
 
 internal sealed class HistoryEntry

@@ -21,14 +21,7 @@ namespace CPUBoostSwitch;
 
 public partial class MainWindow : Window
 {
-    // Названия — исходный текст для локализации; на экран выводятся через PresetName().
-    private static readonly IReadOnlyDictionary<string, (string Name, int Ac, int Dc)> Presets =
-        new Dictionary<string, (string, int, int)>
-        {
-            ["eco"] = ("Экономия", 0, 0),
-            ["balance"] = ("Баланс", 2, 0),
-            ["max"] = ("Максимум", 2, 2),
-        };
+    // Профили (Presets, PresetNames) и их режимы AC/DC — см. MainWindow.Boost.cs.
 
     private const string StartupTaskName = "CPU Boost Switch - Apply profile";
     // Пространство имён XML-схемы задач Планировщика Windows.
@@ -394,12 +387,14 @@ public partial class MainWindow : Window
         2 => L("Агрессивный"),
         3 => L("Эффективный"),
         4 => L("Эффективный агрессивный"),
+        5 => L("Агрессивный, гарантированная частота"),
+        6 => L("Эффективный агрессивный, гарантированная частота"),
         _ => L("Режим {0}", mode),
     };
 
     private void SelectPreset((int Ac, int Dc) modes)
     {
-        var selected = modes == (0, 0) ? "eco" : modes == (2, 0) ? "balance" : modes == (2, 2) ? "max" : "";
+        var selected = PresetKeyFor(modes) ?? "";
         SetPresetCard(EcoPresetButton, EcoPresetDot, selected == "eco");
         SetPresetCard(BalancePresetButton, BalancePresetDot, selected == "balance");
         SetPresetCard(MaxPresetButton, MaxPresetDot, selected == "max");
@@ -1074,31 +1069,7 @@ public partial class MainWindow : Window
         var body = new StackPanel { Margin = new Thickness(26, 12, 26, 20) };
         switch (page)
         {
-            case "profiles":
-                AddPageHeading(body, L("Готовые режимы"), L("Выберите, как процессор будет работать от сети и батареи."));
-                foreach (var key in new[] { "eco", "balance", "max" })
-                {
-                    var name = PresetName(key);
-                    var button = new Button { Style = (Style)FindResource("CardButton"), Padding = new Thickness(18), Margin = new Thickness(0, 0, 0, 10), HorizontalContentAlignment = HorizontalAlignment.Stretch };
-                    var row = new DockPanel();
-                    var apply = new Button { Style = (Style)FindResource("FlatButton"), Content = L("Применить"), Tag = key, Margin = new Thickness(12, 0, 0, 0) };
-                    apply.Click += async (_, _) => await ApplyPresetAsync((string)apply.Tag, L("Применён профиль «{0}»", name));
-                    DockPanel.SetDock(apply, Dock.Right);
-                    row.Children.Add(apply);
-                    var description = key switch
-                    {
-                        "eco" => L("Boost выключен от сети и батареи."),
-                        "balance" => L("Boost включён при работе от сети и выключен от батареи."),
-                        _ => L("Boost включён для обоих источников питания."),
-                    } + HotkeyHint(key);
-                    row.Children.Add(Paragraph(name, 18, true, "TextBrush"));
-                    var cardContent = new StackPanel();
-                    cardContent.Children.Add(row);
-                    cardContent.Children.Add(Paragraph(description, 14, false, "MutedBrush", new Thickness(0, 8, 0, 0)));
-                    button.Content = cardContent;
-                    body.Children.Add(button);
-                }
-                break;
+            case "profiles": BuildProfilesPage(body); break;
             case "settings": BuildSettingsPage(body); break;
             case "monitoring": BuildMonitoringPage(body); break;
             case "history": BuildHistoryPage(body); break;

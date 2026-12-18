@@ -35,10 +35,14 @@ public partial class MainWindow
 
     // ---------- Источники игрового режима ----------
 
-    /// <summary>Игры из списка и (опционально) любые полноэкранные приложения включают «Максимум».</summary>
+    /// <summary>
+    /// Игры из списка и (опционально) любые полноэкранные приложения включают игровой режим:
+    /// собственный режим игры или профиль «Максимум».
+    /// </summary>
     private async Task CheckBoostSourcesAsync()
     {
         string? source = null;
+        string? gamePath = null;
         if (_settings.GameEnabled && _settings.GamePaths.Count > 0)
         {
             // Список процессов снимаем раз в секунду (каждый второй тик), а не каждые 0,5 с.
@@ -47,7 +51,11 @@ public partial class MainWindow
                 var paths = _settings.GamePaths.ToList();
                 _cachedGame = await Task.Run(() => FindRunningGame(paths));
             }
-            if (_cachedGame is { } game) source = Path.GetFileName(game);
+            if (_cachedGame is { } game)
+            {
+                gamePath = game;
+                source = Path.GetFileName(game);
+            }
         }
         else
         {
@@ -63,6 +71,8 @@ public partial class MainWindow
         if (source is not null)
         {
             _sourceGoneSince = null;
+            var target = GameTarget(gamePath);
+            var ownMode = HasGameBoostMode(gamePath);
             if (!_gameWasRunning)
             {
                 _gameWasRunning = true;
@@ -74,20 +84,38 @@ public partial class MainWindow
                     {
                         Scheme = _scheme.Guid, Name = _scheme.Name, Ac = current.Ac, Dc = current.Dc, Game = source,
                         SavedAt = DateTime.Now.ToString("O", CultureInfo.InvariantCulture),
+                        TargetAc = target.Ac, TargetDc = target.Dc,
                     };
                     snapshot.SetExtras(_extras);
                     _settings.GameOverride = snapshot;
                     _store.Save(_settings);
                 }
                 AddHistory(L("Игровой профиль: {0}", source), "blue");
-                if (!_settings.OsdEnabled) Notify(L("Игровой профиль"), L("{0}. Применяю «Максимум».", source));
+                if (!_settings.OsdEnabled)
+                    Notify(L("Игровой профиль"), ownMode
+                        ? L("Игровой профиль: {0}", GameModeText(source, target.Ac))
+                        : L("{0}. Применяю «Максимум».", source));
             }
-            if (_modes is { } modes && modes != (2, 2) && !_thermalActive && !_applyBusy
+            if (_modes is { } modes && modes != target && !_thermalActive && !_applyBusy
                 && DateTime.UtcNow >= _nextGameApplyAttempt)
             {
+                var description = ownMode
+                    ? L("Игровой профиль: {0}", GameModeText(source, target.Ac))
+                    : L("Игровой профиль ({0}): режим «Максимум»", source);
                 // Игровой режим временный: preset = null, чтобы не перезаписать профиль автозапуска.
-                if (await ApplyModesAsync(2, 2, L("Игровой профиль ({0}): режим «Максимум»", source), quiet: true, extras: PresetExtras("max")))
-                    ShowOsd(L("Игровой профиль"), L("{0} — режим «Максимум»", source), OsdGreen);
+                if (await ApplyModesAsync(target.Ac, target.Dc, description, quiet: true, extras: PresetExtras("max")))
+                {
+                    // Запоминаем фактический игровой режим: по нему после игры проверяется ручная смена.
+                    if (_settings.GameOverride is { } snapshot && snapshot.Target != target)
+                    {
+                        snapshot.TargetAc = target.Ac;
+                        snapshot.TargetDc = target.Dc;
+                        _store.Save(_settings);
+                    }
+                    ShowOsd(L("Игровой профиль"), ownMode
+                        ? L("CPU Boost: {0}", GameModeText(source, target.Ac))
+                        : L("{0} — режим «Максимум»", source), OsdGreen);
+                }
                 else
                     _nextGameApplyAttempt = DateTime.UtcNow + RetryDelay; // без спама каждые 0,5 с
             }
@@ -118,8 +146,9 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// Первая запущенная игра из списка. Один снимок процессов на все игры; полный путь читается только
-    /// для процессов с подходящим именем. Если путь узнать нельзя, процесс НЕ считается игрой.
+    /// Запущенная игра из списка; если запущено несколько — та, что стартовала последней.
+    /// Один снимок процессов на все игры; полный путь читается только для процессов с подходящим
+    /// именем. Если путь узнать нельзя, процесс НЕ считается игрой.
     /// </summary>
     private static string? FindRunningGame(IReadOnlyList<string> gamePaths)
     {
@@ -137,6 +166,8 @@ public partial class MainWindow
         }
         if (byName.Count == 0) return null;
 
+        string? latest = null;
+        var latestStart = DateTime.MinValue;
         var processes = Process.GetProcesses();
         try
         {
@@ -149,7 +180,18 @@ public partial class MainWindow
                     if (processPath is null) continue;
                     var full = Path.GetFullPath(processPath);
                     foreach (var candidate in candidates)
-                        if (string.Equals(candidate.Full, full, StringComparison.OrdinalIgnoreCase)) return candidate.Original;
+                    {
+                        if (!string.Equals(candidate.Full, full, StringComparison.OrdinalIgnoreCase)) continue;
+                        DateTime started;
+                        try { started = process.StartTime; }
+                        catch { started = DateTime.MinValue; }
+                        if (latest is null || started > latestStart)
+                        {
+                            latest = candidate.Original;
+                            latestStart = started;
+                        }
+                        break;
+                    }
                 }
                 catch { }
             }
@@ -158,7 +200,7 @@ public partial class MainWindow
         {
             foreach (var process in processes) process.Dispose();
         }
-        return null;
+        return latest;
     }
 
     private async Task FinishGameProfileAsync()
@@ -183,10 +225,11 @@ public partial class MainWindow
                         desiredExtras = PresetExtras(key);
                     }
                     var schemeGuid = snapshot.Scheme;
+                    var expected = snapshot.Target;
                     var warning = await Task.Run(() =>
                     {
                         // Если пользователь сам поменял режим во время игры — не трогаем.
-                        if (PowerControl.ReadModes(schemeGuid) != (2, 2)) return null;
+                        if (PowerControl.ReadModes(schemeGuid) != expected) return null;
                         PowerControl.ApplyModes(schemeGuid, desiredAc, desiredDc);
                         return PowerControl.WriteExtras(schemeGuid, desiredExtras);
                     });
@@ -225,9 +268,10 @@ public partial class MainWindow
         }
         try
         {
+            var expected = snapshot.Target;
             var warning = await Task.Run(() =>
             {
-                if (PowerControl.ReadModes(snapshot.Scheme) != (2, 2)) return null;
+                if (PowerControl.ReadModes(snapshot.Scheme) != expected) return null;
                 PowerControl.ApplyModes(snapshot.Scheme, snapshot.Ac, snapshot.Dc);
                 return PowerControl.WriteExtras(snapshot.Scheme, snapshot.Extras);
             });
@@ -272,14 +316,7 @@ public partial class MainWindow
         AddHistory(Loc.Msg(warning), "yellow");
     }
 
-    private string? CurrentPresetKey()
-    {
-        if (_modes is not { } modes) return null;
-        if (modes == (0, 0)) return "eco";
-        if (modes == (2, 0)) return "balance";
-        if (modes == (2, 2)) return "max";
-        return null;
-    }
+    private string? CurrentPresetKey() => _modes is { } modes ? PresetKeyFor(modes) : null;
 
     private async Task ApplyExtrasNowAsync(PowerExtras extras)
     {
@@ -464,13 +501,13 @@ public partial class MainWindow
         }
         foreach (var path in _settings.GamePaths.ToList())
         {
-            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
             var remove = new Button
             {
                 Content = L("Удалить"),
                 Style = (Style)FindResource("FlatButton"),
                 Margin = new Thickness(8, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Top,
             };
             remove.Click += (_, _) => RemoveGame(path);
             DockPanel.SetDock(remove, Dock.Right);
@@ -482,6 +519,7 @@ public partial class MainWindow
             location.TextTrimming = TextTrimming.CharacterEllipsis;
             location.ToolTip = path;
             info.Children.Add(location);
+            info.Children.Add(ChoiceRow(L("Режим Boost"), GameBoostOptions(), GameBoostKey(path), key => SetGameBoostMode(path, key), 300));
             row.Children.Add(info);
             _gameListPanel.Children.Add(row);
         }
@@ -508,6 +546,7 @@ public partial class MainWindow
     private void RemoveGame(string path)
     {
         if (!_settings.GamePaths.Remove(path)) return;
+        _settings.GameBoostModes.Remove(path);
         _cachedGame = null;
         _store.Save(_settings);
         AddHistory(L("Удалена игра из профиля: {0}", Path.GetFileName(path)), "blue");

@@ -11,7 +11,7 @@ public partial class MainWindow
 
     private static string L(string source, params object?[] args) => Loc.F(source, args);
 
-    private static string PresetName(string key) => L(Presets[key].Name);
+    private static string PresetName(string key) => L(PresetNames[key]);
 
     private static string PageTitleFor(string page) => page switch
     {
