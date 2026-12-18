@@ -1,4 +1,4 @@
-# CPU Boost Switch 3.2
+# CPU Boost Switch 3.3
 
 CPU Boost Switch is a small Windows 10/11 utility that controls the processor
 boost mode (`PERFBOOSTMODE`) of the active Windows power plan. It is a native
@@ -11,8 +11,9 @@ or Russian interface.
 
 ## Features
 
-- Three profiles: **Economy**, **Balanced** and **Maximum**, with separate
-  settings for AC (plugged in) and DC (battery).
+- Three profiles: **Economy**, **Balanced** and **Maximum**. Each profile can use
+  any of the seven Windows boost modes (0–6), separately for AC (plugged in) and
+  DC (battery); changes to the active profile apply immediately.
 - Instant switching through the Windows power API (`powrprof.dll`);
   `powercfg` is used only as a fallback.
 - Advanced power management: maximum processor state (`PROCTHROTTLEMAX`) for
@@ -21,17 +22,20 @@ or Russian interface.
 - Automation:
   - profile by power source;
   - thermal protection with two thresholds (turn off / return) against flip-flopping;
-  - game profile for a list of games, with a scanner for Steam, Epic Games and GOG
-    libraries;
+  - game profile for a list of games, with an optional boost mode per game
+    (2, 4 or 5) and a scanner for Steam, Epic Games and GOG libraries;
   - optional “Maximum” for any full-screen app, with an editable exclusion list
     (browsers and video players by default);
   - configurable return delay after a game is closed.
+- Command line: `--profile`, `--boost`, `--boost-ac`, `--boost-dc` (see below).
 - Monitoring: 60-second charts of temperature and clock speed with markers for
-  profile changes and thermal protection, plus session min / avg / max.
+  profile changes and thermal protection, session min / avg / max, CPU package
+  power and a possible-throttling indicator.
 - Accurate CPU temperature (CPU Package on Intel, Tctl/Tdie on AMD) through
   LibreHardwareMonitorLib and the signed PawnIO driver, with ACPI as a fallback.
-- Global hotkeys (remappable; defaults `Ctrl+Alt+1/2/3` and `Ctrl+Alt+B`) and
-  an on-screen display with configurable corner and duration.
+- Global hotkeys (remappable; defaults `Ctrl+Alt+1/2/3` and `Ctrl+Alt+B`, plus an
+  optional “cycle profiles” key) and an on-screen display with configurable
+  corner and duration.
 - English and Russian interface, switchable on the fly.
 - Export / import of settings and a “Copy diagnostics” button for bug reports.
 - Autostart at sign-in without a UAC prompt (Task Scheduler, works on battery);
@@ -45,8 +49,8 @@ or Russian interface.
 - Administrator rights (required to change power plans).
 - No .NET runtime is needed: the installer and the portable exe are
   self-contained.
-- Optional: the PawnIO driver for accurate temperature. Install it from
-  **Settings → Temperature sensors → Install PawnIO driver** or manually:
+- Optional: the PawnIO driver for accurate temperature and CPU power. Install it
+  from **Settings → Temperature sensors → Install PawnIO driver** or manually:
   `winget install --id namazso.PawnIO -e`.
 
 ## Installation
@@ -60,7 +64,7 @@ Download from the [Releases](../../releases) page:
 Silent install:
 
 ```
-CPUBoostSwitch_Setup_3.2.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
+CPUBoostSwitch_Setup_3.3.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
 ```
 
 ## Usage
@@ -69,6 +73,20 @@ Launch the app (it requests administrator rights), pick a profile and
 optionally enable the automation rules. The app keeps running in the tray when
 minimized. Settings are stored in `%LOCALAPPDATA%\CPUBoostSwitch\settings.json`;
 unexpected errors are logged to `%LOCALAPPDATA%\CPUBoostSwitch\crash.log`.
+
+### Command line
+
+```
+CPUBoostSwitch.exe --profile eco|balance|max     (also economy, balanced, maximum)
+CPUBoostSwitch.exe --boost 4                     (AC and DC)
+CPUBoostSwitch.exe --boost-ac 2 --boost-dc 3     (separately; either one is enough)
+```
+
+If the app is already running, the command is passed to it; otherwise the app
+starts in the tray and runs the command. Exit codes: `0` — applied,
+`1` — invalid arguments (nothing is changed), `2` — not applied. `--boost` is a
+manual override that takes priority over the game mode; `--profile` clears it.
+Each call shows the UAC prompt because the app requires administrator rights.
 
 ## Translations
 
@@ -86,7 +104,10 @@ language, strings without a translation are collected in
 ## Limitations
 
 - Without the PawnIO driver, temperature comes from the ACPI thermal zone and
-  may differ from the real CPU temperature (or be missing).
+  may differ from the real CPU temperature (or be missing); CPU power is not
+  available.
+- Boost modes 3–6 depend on HWP/CPPC support and may have no effect on older CPUs.
+- The throttling indicator is an estimate; power limits (PL1/PL2) are not detected.
 - The cooling policy is hidden or ignored by the firmware on many laptops.
 - The OSD may not appear over games running in exclusive full-screen mode.
 - Automation works only while the app is running.
@@ -101,7 +122,7 @@ The version is defined once, in `<Version>` of `wpf\CPUBoostSwitch.Wpf.csproj`.
 dotnet build wpf\CPUBoostSwitch.Wpf.csproj -c Release
 python tools\check_l10n.py                      :: localization check
 build_exe.bat                                   :: produces dist\CPUBoostSwitch.exe
-ISCC.exe /DAppVer=3.2.0 CPUBoostSwitch.iss      :: produces Output\CPUBoostSwitch_Setup_3.2.0.exe
+ISCC.exe /DAppVer=3.3.0 CPUBoostSwitch.iss      :: produces Output\CPUBoostSwitch_Setup_3.3.0.exe
 ```
 
 ## Releases
@@ -114,5 +135,5 @@ release). Release notes are taken from `RELEASE_NOTES_v<version>.md`.
 
 ## Third-party components
 
-- LibreHardwareMonitorLib (MPL-2.0) — CPU temperature sensors.
+- LibreHardwareMonitorLib (MPL-2.0) — CPU temperature and power sensors.
 - PawnIO by namazso — signed kernel driver, installed separately by the user.

@@ -12,7 +12,7 @@
     <AssemblyName>CPUBoostSwitch</AssemblyName>
     <RootNamespace>CPUBoostSwitch</RootNamespace>
     <!-- Единственный источник версии: build_exe.bat, CI и релиз берут её отсюда -->
-    <Version>3.2.1</Version>
+    <Version>3.3.0</Version>
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>true</SelfContained>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
