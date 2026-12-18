@@ -410,5 +410,22 @@
   "Краткая сводка на английском для баг-репорта на GitHub: версии, процессор, датчики, права и состояние схемы питания. Пути к играм и журнал не включаются.": "A short English summary for GitHub bug reports: versions, CPU, sensors, permissions and power plan state. Game paths and the log are not included.",
   "Скопировать диагностику": "Copy diagnostics",
   "Скопировано в буфер обмена": "Copied to the clipboard",
-  "Буфер обмена занят другой программой — попробуйте ещё раз": "The clipboard is busy in another program — try again"
+  "Буфер обмена занят другой программой — попробуйте ещё раз": "The clipboard is busy in another program — try again",
+
+  "0 — Отключён (без турбо, минимум нагрева)": "0 — Disabled (no turbo, least heat)",
+  "1 — Включён (стандартный буст)": "1 — Enabled (standard boost)",
+  "2 — Агрессивный (максимальный отклик)": "2 — Aggressive (fastest response)",
+  "3 — Эффективный (буст только когда выгодно)": "3 — Efficient enabled (boost only when efficient)",
+  "4 — Эффективный агрессивный (быстро, но меньше нагрева)": "4 — Efficient aggressive (fast, but less heat)",
+  "5 — Агрессивный, гарантированная частота (без турбо-пиков)": "5 — Aggressive at guaranteed (no turbo peaks)",
+  "6 — Эффективный агрессивный, гарантированная частота": "6 — Efficient aggressive at guaranteed",
+  "«{0}»: режим Boost от батареи — {1}": "“{0}”: Boost mode on battery — {1}",
+  "«{0}»: режим Boost от сети — {1}": "“{0}”: Boost mode plugged in — {1}",
+  "Агрессивный, гарантированная частота": "Aggressive at guaranteed",
+  "От батареи (DC)": "On battery (DC)",
+  "От сети (AC)": "Plugged in (AC)",
+  "Профиль «{0}» обновлён и применён": "“{0}” profile updated and applied",
+  "Режимы 3–6 могут не влиять на старых CPU (без HWP/CPPC).": "Modes 3–6 may have no effect on older CPUs (without HWP/CPPC).",
+  "Сохранено, применится после выхода из игры или остывания процессора": "Saved; it will apply after the game ends or the CPU cools down",
+  "Эффективный агрессивный, гарантированная частота": "Efficient aggressive at guaranteed"
 }
