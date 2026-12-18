@@ -90,6 +90,8 @@ public partial class App : Application
         // Окно OSD тоже считается окном приложения, поэтому выходим по закрытию главного окна.
         ShutdownMode = ShutdownMode.OnMainWindowClose;
         var window = new CPUBoostSwitch.MainWindow();
+        // Выпадающие списки и поля ввода в цветах темы (иначе в тёмной теме они белые).
+        if (ThemedControls.Create() is { } themed) window.Resources.MergedDictionaries.Add(themed);
         if (window.StartsHidden)
         {
             // Запуск при входе в Windows или по команде: окно не мигает на экране и на панели задач.
