@@ -31,6 +31,14 @@ internal sealed class AppSettings
     [JsonPropertyName("history")] public List<HistoryEntry> History { get; set; } = new();
     [JsonPropertyName("last_preset")] public string LastPreset { get; set; } = "balance";
     [JsonPropertyName("last_boost_preset")] public string LastBoostPreset { get; set; } = "max";
+    // Режим PERFBOOSTMODE (0–6) для каждого профиля. Значения по умолчанию совпадают с 3.2,
+    // поэтому после обновления профили работают так же, пока пользователь их не изменит.
+    [JsonPropertyName("boost_eco_ac")] public int BoostEcoAc { get; set; } = 0;
+    [JsonPropertyName("boost_eco_dc")] public int BoostEcoDc { get; set; } = 0;
+    [JsonPropertyName("boost_balance_ac")] public int BoostBalanceAc { get; set; } = 2;
+    [JsonPropertyName("boost_balance_dc")] public int BoostBalanceDc { get; set; } = 0;
+    [JsonPropertyName("boost_max_ac")] public int BoostMaxAc { get; set; } = 2;
+    [JsonPropertyName("boost_max_dc")] public int BoostMaxDc { get; set; } = 2;
     [JsonPropertyName("auto_power")] public bool AutoPower { get; set; }
     [JsonPropertyName("thermal_enabled")] public bool ThermalEnabled { get; set; }
     [JsonPropertyName("thermal_limit")] public double ThermalLimit { get; set; } = 85;
@@ -84,6 +92,14 @@ internal sealed class AppSettings
         if (!double.IsFinite(ThermalRestore) || ThermalRestore < 50 || ThermalRestore >= ThermalLimit)
             ThermalRestore = Math.Max(50, ThermalLimit - 10);
         LastUpdateCheck ??= "";
+
+        // PERFBOOSTMODE: допустимы только официальные значения 0–6.
+        BoostEcoAc = Math.Clamp(BoostEcoAc, 0, 6);
+        BoostEcoDc = Math.Clamp(BoostEcoDc, 0, 6);
+        BoostBalanceAc = Math.Clamp(BoostBalanceAc, 0, 6);
+        BoostBalanceDc = Math.Clamp(BoostBalanceDc, 0, 6);
+        BoostMaxAc = Math.Clamp(BoostMaxAc, 0, 6);
+        BoostMaxDc = Math.Clamp(BoostMaxDc, 0, 6);
 
         // Горячие клавиши: только известные действия; недостающие заполняются значениями по умолчанию.
         var hotkeys = new Dictionary<string, string>();
