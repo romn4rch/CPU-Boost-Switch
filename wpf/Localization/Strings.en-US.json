@@ -427,5 +427,14 @@
   "Профиль «{0}» обновлён и применён": "“{0}” profile updated and applied",
   "Режимы 3–6 могут не влиять на старых CPU (без HWP/CPPC).": "Modes 3–6 may have no effect on older CPUs (without HWP/CPPC).",
   "Сохранено, применится после выхода из игры или остывания процессора": "Saved; it will apply after the game ends or the CPU cools down",
-  "Эффективный агрессивный, гарантированная частота": "Efficient aggressive at guaranteed"
+  "Эффективный агрессивный, гарантированная частота": "Efficient aggressive at guaranteed",
+
+  "Мощность процессора": "CPU power",
+  "CPU Package по данным LibreHardwareMonitor (нужен драйвер PawnIO). Обновляется раз в 1,5 с, только пока открыта эта страница.": "CPU Package from LibreHardwareMonitor (requires the PawnIO driver). Updated every 1.5 s, only while this page is open.",
+  "Тепловой троттлинг": "Thermal throttling",
+  "Оценка: под нагрузкой температура в пределах 5 °C от TjMax (без датчика — от 100 °C) и частота ниже 90% от максимума за сессию. Ограничения по мощности (PL1/PL2) не определяются.": "Estimate: under load the temperature is within 5 °C of TjMax (100 °C if there is no sensor) and the clock is below 90% of the session maximum. Power limits (PL1/PL2) are not detected.",
+  "{0} Вт": "{0} W",
+  "н/д": "n/a",
+  "Возможный троттлинг": "Possible throttling",
+  "Не обнаружен": "Not detected"
 }
