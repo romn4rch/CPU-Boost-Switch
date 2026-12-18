@@ -439,5 +439,8 @@
   "Команда: профиль «{0}»": "Command: profile “{0}”",
   "Применён профиль «{0}» из командной строки": "Applied profile “{0}” from the command line",
   "Команда: режим Boost AC {0}, DC {1}": "Command: Boost mode AC {0}, DC {1}",
-  "Применён режим Boost из командной строки ({0}/{1})": "Applied Boost mode from the command line ({0}/{1})"
+  "Применён режим Boost из командной строки ({0}/{1})": "Applied Boost mode from the command line ({0}/{1})",
+  "Цикл профилей": "Cycle profiles",
+  "Горячая клавиша: цикл профилей — «{0}»": "Hotkey: cycle profiles — “{0}”",
+  "Выбран профиль «{0}»": "Selected profile “{0}”"
 }

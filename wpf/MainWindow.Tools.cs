@@ -15,12 +15,17 @@ public partial class MainWindow
 {
     private const int HotkeyBaseId = 0xB001;
 
-    private static readonly string[] HotkeyActionKeys = { "eco", "balance", "max", "toggle" };
+    private static readonly string[] HotkeyActionKeys = { "eco", "balance", "max", "toggle", "cycle" };
 
     /// <summary>Действие → локализованный текст ошибки последней регистрации (null — успешно).</summary>
     private readonly Dictionary<string, string?> _hotkeyErrors = new();
 
-    private static string HotkeyLabel(string action) => action == "toggle" ? L("Boost вкл/выкл") : PresetName(action);
+    private static string HotkeyLabel(string action) => action switch
+    {
+        "toggle" => L("Boost вкл/выкл"),
+        "cycle" => L("Цикл профилей"),
+        _ => PresetName(action),
+    };
 
     private static (string Key, string Name)[] OsdCorners() => new[]
     {
@@ -110,7 +115,19 @@ public partial class MainWindow
     private void RunHotkeyAction(string action)
     {
         if (action == "toggle") _ = HotkeyToggleAsync();
+        else if (action == "cycle") _ = HotkeyCycleAsync();
         else _ = HotkeyPresetAsync(action);
+    }
+
+    private async Task HotkeyCycleAsync()
+    {
+        var current = CurrentPresetKey() ?? _settings.LastPreset;
+        var next = current switch { "eco" => "balance", "balance" => "max", _ => "eco" };
+        if (await ApplyPresetAsync(next, L("Горячая клавиша: цикл профилей — «{0}»", PresetName(next)), quiet: true))
+            ShowOsd(L("CPU Boost: {0}", PresetName(next)), L("Выбран профиль «{0}»", PresetName(next)),
+                next == "eco" ? OsdBlue : OsdGreen);
+        else
+            ShowOsd(L("CPU Boost: режим не применён"), FooterStatus.Text, OsdRed);
     }
 
     private async Task HotkeyPresetAsync(string preset)

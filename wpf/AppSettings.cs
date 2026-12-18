@@ -22,6 +22,7 @@ internal sealed class AppSettings
         ["balance"] = "Ctrl+Alt+2",
         ["max"] = "Ctrl+Alt+3",
         ["toggle"] = "Ctrl+Alt+B",
+        ["cycle"] = "",
     };
 
     public static readonly IReadOnlyDictionary<string, BoostModePair> DefaultBoostModes = new Dictionary<string, BoostModePair>
