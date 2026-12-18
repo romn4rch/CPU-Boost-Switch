@@ -9,6 +9,23 @@ or Russian interface.
 > releases and git history remain available for reference, but it is no longer
 > developed.
 
+## Screenshots
+
+<p align="center">
+  <img src="https://<scrubbed-url-domain>/user-attachments/assets/0523bdd4-e2aa-431f-ae45-37f9f7df93b6" alt="CPU Boost Switch" width="860" />
+</p>
+
+<table>
+  <tr>
+    <td><img src="https://<scrubbed-url-domain>/user-attachments/assets/4ca173ad-70a8-4009-8f3c-c70b664d98ad" alt="CPU Boost Switch" /></td>
+    <td><img src="https://<scrubbed-url-domain>/user-attachments/assets/d27c1c81-1ff3-49c9-a843-c83157695bd5" alt="CPU Boost Switch" /></td>
+  </tr>
+  <tr>
+    <td><img src="https://<scrubbed-url-domain>/user-attachments/assets/12d188c4-75fc-4a8a-909b-26fd185f0251" alt="CPU Boost Switch" /></td>
+    <td><img src="https://<scrubbed-url-domain>/user-attachments/assets/8ac837fc-de90-4e55-92be-dd726fd2f281" alt="CPU Boost Switch" /></td>
+  </tr>
+</table>
+
 ## Features
 
 - Three profiles: **Economy**, **Balanced** and **Maximum**. Each profile can use
