@@ -121,7 +121,9 @@ public partial class MainWindow
 
     private async Task HotkeyCycleAsync()
     {
-        var current = CurrentPresetKey() ?? _settings.LastPreset;
+        var current = _gameWasRunning || _settings.GameOverride is not null || _thermalActive || _manualBoostOverride
+            ? _settings.LastPreset
+            : CurrentPresetKey() ?? _settings.LastPreset;
         var next = current switch { "eco" => "balance", "balance" => "max", _ => "eco" };
         if (await ApplyPresetAsync(next, L("Горячая клавиша: цикл профилей — «{0}»", PresetName(next)), quiet: true))
             ShowOsd(L("CPU Boost: {0}", PresetName(next)), L("Выбран профиль «{0}»", PresetName(next)),

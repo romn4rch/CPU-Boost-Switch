@@ -97,7 +97,8 @@ public partial class MainWindow
                 _settings.GameOverride = snapshot;
                 _store.Save(_settings);
             }
-            if (!_thermalActive && !_manualBoostOverride && !_applyBusy && DateTime.UtcNow >= _nextGameApplyAttempt)
+            if (_settings.GameOverride is not null && !_thermalActive && !_manualBoostOverride
+                && !_applyBusy && DateTime.UtcNow >= _nextGameApplyAttempt)
             {
                 var target = GameBoostMode(selectedGamePath);
                 if (_modes != target && await ApplyGameBoostAsync(target, source))
@@ -191,17 +192,39 @@ public partial class MainWindow
 
     private async Task<bool> ApplyGameBoostAsync((int Ac, int Dc) modes, string source)
     {
-        var applied = _modes == modes || await ApplyModesAsync(
-            modes.Ac, modes.Dc, L("Игровой профиль ({0}): режим Boost {1}/{2}", source, modes.Ac, modes.Dc),
-            quiet: true, extras: PresetExtras("max"));
-        if (applied && _settings.GameOverride is { } snapshot)
+        var snapshot = _settings.GameOverride;
+        var alreadyApplied = _modes == modes;
+        if (snapshot is not null)
         {
             snapshot.AppliedAc = modes.Ac;
             snapshot.AppliedDc = modes.Dc;
             snapshot.Game = source;
+            snapshot.ApplyPending = !alreadyApplied;
+            _store.Save(_settings);
+        }
+        var applied = await ApplyModesAsync(
+            modes.Ac, modes.Dc, L("Игровой профиль ({0}): режим Boost {1}/{2}", source, modes.Ac, modes.Dc),
+            quiet: true, extras: PresetExtras("max"));
+        if (snapshot is not null)
+        {
+            if (!applied)
+            {
+                snapshot.AppliedAc = _modes?.Ac ?? snapshot.Ac;
+                snapshot.AppliedDc = _modes?.Dc ?? snapshot.Dc;
+            }
+            snapshot.ApplyPending = false;
             _store.Save(_settings);
         }
         return applied;
+    }
+
+    private static bool MatchesGameOverride((int Ac, int Dc) current, GameSnapshot snapshot)
+    {
+        var expected = (snapshot.AppliedAc ?? 2, snapshot.AppliedDc ?? 2);
+        if (current == expected) return true;
+        return snapshot.ApplyPending
+               && (current.Ac == snapshot.Ac || current.Ac == expected.Item1)
+               && (current.Dc == snapshot.Dc || current.Dc == expected.Item2);
     }
 
     private async Task FinishGameProfileAsync()
@@ -229,8 +252,7 @@ public partial class MainWindow
                     var schemeGuid = snapshot.Scheme;
                     var warning = await Task.Run(() =>
                     {
-                        if (_manualBoostOverride
-                            || PowerControl.ReadModes(schemeGuid) != (snapshot.AppliedAc ?? 2, snapshot.AppliedDc ?? 2)) return null;
+                        if (_manualBoostOverride || !MatchesGameOverride(PowerControl.ReadModes(schemeGuid), snapshot)) return null;
                         PowerControl.ApplyModes(schemeGuid, desiredAc, desiredDc);
                         return PowerControl.WriteExtras(schemeGuid, desiredExtras);
                     });
@@ -279,7 +301,7 @@ public partial class MainWindow
         {
             var warning = await Task.Run(() =>
             {
-                if (PowerControl.ReadModes(snapshot.Scheme) != (snapshot.AppliedAc ?? 2, snapshot.AppliedDc ?? 2)) return null;
+                if (!MatchesGameOverride(PowerControl.ReadModes(snapshot.Scheme), snapshot)) return null;
                 PowerControl.ApplyModes(snapshot.Scheme, snapshot.Ac, snapshot.Dc);
                 return PowerControl.WriteExtras(snapshot.Scheme, snapshot.Extras);
             });
@@ -327,6 +349,12 @@ public partial class MainWindow
     private string? CurrentPresetKey()
     {
         if (_modes is not { } modes) return null;
+        if (_settings.GetBoostModes(_settings.LastPreset) == modes) return _settings.LastPreset;
+        if (_settings.AutoPower && _lastPowerSource is { } onAc)
+        {
+            var automaticPreset = onAc ? _settings.AutoAcProfile : _settings.AutoDcProfile;
+            if (_settings.GetBoostModes(automaticPreset) == modes) return automaticPreset;
+        }
         return new[] { "eco", "balance", "max" }.FirstOrDefault(key => _settings.GetBoostModes(key) == modes);
     }
 
@@ -729,7 +757,13 @@ public partial class MainWindow
 
     private void SaveBoostMode(string preset, bool ac, int value)
     {
-        var active = CurrentPresetKey() == preset;
+        var hasOverride = _settings.GameOverride is not null || _thermalActive || _manualBoostOverride;
+        var activePreset = hasOverride
+            ? _settings.LastPreset
+            : CurrentPresetKey() ?? (_settings.AutoPower && _lastPowerSource is { } onAc
+                ? (onAc ? _settings.AutoAcProfile : _settings.AutoDcProfile)
+                : _settings.LastPreset);
+        var active = activePreset == preset;
         var current = _settings.GetBoostModes(preset);
         if ((ac ? current.Ac : current.Dc) == value) return;
         _settings.BoostModes[preset] = new BoostModePair
@@ -740,8 +774,9 @@ public partial class MainWindow
         _store.Save(_settings);
         AddHistory(L("Сохранён режим Boost для «{0}» ({1}): {2}", PresetName(preset), ac ? "AC" : "DC", value), "blue");
         if (!active) return;
-        if (_settings.GameOverride is not null || _thermalActive || _manualBoostOverride)
+        if (hasOverride)
         {
+            _pendingPreset = preset;
             AddHistory(L("Сохранено, применится после выхода из игры"), "yellow");
             return;
         }

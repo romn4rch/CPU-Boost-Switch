@@ -1,4 +1,4 @@
-# CPU Boost Switch 3.2
+# CPU Boost Switch 3.3.0
 
 CPU Boost Switch is a small Windows 10/11 utility that controls the processor
 boost mode (`PERFBOOSTMODE`) of the active Windows power plan. It is a native
@@ -12,7 +12,8 @@ or Russian interface.
 ## Features
 
 - Three profiles: **Economy**, **Balanced** and **Maximum**, with separate
-  settings for AC (plugged in) and DC (battery).
+  settings for AC (plugged in) and DC (battery), including configurable
+  `PERFBOOSTMODE` values 0–6 per profile.
 - Instant switching through the Windows power API (`powrprof.dll`);
   `powercfg` is used only as a fallback.
 - Advanced power management: maximum processor state (`PROCTHROTTLEMAX`) for
@@ -22,16 +23,20 @@ or Russian interface.
   - profile by power source;
   - thermal protection with two thresholds (turn off / return) against flip-flopping;
   - game profile for a list of games, with a scanner for Steam, Epic Games and GOG
-    libraries;
+    libraries and optional per-game boost modes;
   - optional “Maximum” for any full-screen app, with an editable exclusion list
     (browsers and video players by default);
   - configurable return delay after a game is closed.
 - Monitoring: 60-second charts of temperature and clock speed with markers for
-  profile changes and thermal protection, plus session min / avg / max.
+  profile changes and thermal protection, plus session min / avg / max,
+  CPU Package Power and a possible-throttling indicator.
 - Accurate CPU temperature (CPU Package on Intel, Tctl/Tdie on AMD) through
   LibreHardwareMonitorLib and the signed PawnIO driver, with ACPI as a fallback.
-- Global hotkeys (remappable; defaults `Ctrl+Alt+1/2/3` and `Ctrl+Alt+B`) and
-  an on-screen display with configurable corner and duration.
+- Global hotkeys (remappable; defaults `Ctrl+Alt+1/2/3` and `Ctrl+Alt+B`, plus
+  an unassigned profile-cycle action) and an on-screen display with configurable
+  corner and duration.
+- Command-line profile and boost control (`--profile`, `--boost`,
+  `--boost-ac`, `--boost-dc`), forwarded to the running instance.
 - English and Russian interface, switchable on the fly.
 - Export / import of settings and a “Copy diagnostics” button for bug reports.
 - Autostart at sign-in without a UAC prompt (Task Scheduler, works on battery);
@@ -60,7 +65,7 @@ Download from the [Releases](../../releases) page:
 Silent install:
 
 ```
-CPUBoostSwitch_Setup_3.2.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
+CPUBoostSwitch_Setup_3.3.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
 ```
 
 ## Usage
@@ -101,7 +106,7 @@ The version is defined once, in `<Version>` of `wpf\CPUBoostSwitch.Wpf.csproj`.
 dotnet build wpf\CPUBoostSwitch.Wpf.csproj -c Release
 python tools\check_l10n.py                      :: localization check
 build_exe.bat                                   :: produces dist\CPUBoostSwitch.exe
-ISCC.exe /DAppVer=3.2.0 CPUBoostSwitch.iss      :: produces Output\CPUBoostSwitch_Setup_3.2.0.exe
+ISCC.exe /DAppVer=3.3.0 CPUBoostSwitch.iss      :: produces Output\CPUBoostSwitch_Setup_3.3.0.exe
 ```
 
 ## Releases
@@ -114,5 +119,5 @@ release). Release notes are taken from `RELEASE_NOTES_v<version>.md`.
 
 ## Third-party components
 
-- LibreHardwareMonitorLib (MPL-2.0) — CPU temperature sensors.
+- LibreHardwareMonitorLib (MPL-2.0) — CPU temperature and package-power sensors.
 - PawnIO by namazso — signed kernel driver, installed separately by the user.

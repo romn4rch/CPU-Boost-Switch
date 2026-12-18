@@ -343,6 +343,7 @@ internal sealed class GameSnapshot : PowerSnapshot
     [JsonPropertyName("game")] public string Game { get; set; } = "";
     [JsonPropertyName("applied_ac")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? AppliedAc { get; set; }
     [JsonPropertyName("applied_dc")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? AppliedDc { get; set; }
+    [JsonPropertyName("apply_pending")] public bool ApplyPending { get; set; }
 }
 
 internal sealed class HistoryEntry
