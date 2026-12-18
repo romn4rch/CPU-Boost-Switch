@@ -55,7 +55,8 @@ public partial class MainWindow
 
     private void BuildProfilesPage(StackPanel body)
     {
-        AddPageHeading(body, L("Готовые режимы"), L("Выберите, как процессор будет работать от сети и батареи."));
+        // Заголовок страницы уже есть в шапке окна — здесь только пояснение, без повтора.
+        body.Children.Add(Paragraph(L("Выберите, как процессор будет работать от сети и батареи."), 14, false, "MutedBrush", new Thickness(0, 0, 0, 16)));
         foreach (var key in new[] { "eco", "balance", "max" })
         {
             var name = PresetName(key);
