@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.IO.Pipes;
 using System.Text;
 using System.Windows;
 using System.Windows.Threading;
@@ -8,10 +10,12 @@ public partial class App : Application
 {
     internal const string MutexName = "CPUBoostSwitch_SingleInstance";
     private const string ShowEventName = "CPUBoostSwitch_ShowWindow";
+    private const string CommandPipeName = "CPUBoostSwitch_Command";
 
     private Mutex? _instanceMutex;
     private EventWaitHandle? _showEvent;
     private RegisteredWaitHandle? _showWait;
+    private CancellationTokenSource? _pipeCts;
     private bool _errorDialogShown;
 
     [STAThread]
@@ -27,10 +31,15 @@ public partial class App : Application
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "CPUBoostSwitch", "crash.log");
 
-    internal static bool IsSilentStart(IEnumerable<string> args) => args.Any(arg =>
-        arg.Equals("--startup", StringComparison.OrdinalIgnoreCase)
-        || arg.Equals("--tray", StringComparison.OrdinalIgnoreCase)
-        || arg.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
+    /// <summary>Запуск сразу в трей: вход в Windows, --tray/--minimized или команда командной строки.</summary>
+    internal static bool IsSilentStart(IEnumerable<string> args)
+    {
+        var list = args.ToList();
+        return CliCommand.HasCommand(list) || list.Any(arg =>
+            arg.Equals("--startup", StringComparison.OrdinalIgnoreCase)
+            || arg.Equals("--tray", StringComparison.OrdinalIgnoreCase)
+            || arg.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
+    }
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -38,11 +47,25 @@ public partial class App : Application
         AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
 
-        // Только один экземпляр: второй запуск просит первый показать окно и завершается.
+        // Неверная команда (например, --boost 9) ничего не меняет и не запускает приложение.
+        var command = CliCommand.Parse(e.Args, out var cliError);
+        if (cliError is not null)
+        {
+            WriteCrashLog("CLI", new ArgumentException(cliError));
+            Shutdown(CliCommand.ExitInvalid);
+            return;
+        }
+
+        // Только один экземпляр: второй запуск передаёт команду первому или просит показать окно.
         _instanceMutex = new Mutex(true, MutexName, out var createdNew);
         if (!createdNew)
         {
-            if (!IsSilentStart(e.Args))
+            var exitCode = CliCommand.ExitOk;
+            if (command is not null)
+            {
+                exitCode = SendToRunningInstance(command);
+            }
+            else if (!IsSilentStart(e.Args))
             {
                 try
                 {
@@ -53,7 +76,7 @@ public partial class App : Application
             }
             _instanceMutex.Dispose();
             _instanceMutex = null;
-            Shutdown(0);
+            Shutdown(exitCode);
             return;
         }
 
@@ -61,6 +84,7 @@ public partial class App : Application
         _showWait = ThreadPool.RegisterWaitForSingleObject(_showEvent, (_, _) =>
             Dispatcher.BeginInvoke(new Action(() => (MainWindow as CPUBoostSwitch.MainWindow)?.ShowFromAnotherInstance())),
             null, Timeout.Infinite, false);
+        StartCommandServer();
 
         base.OnStartup(e);
         // Окно OSD тоже считается окном приложения, поэтому выходим по закрытию главного окна.
@@ -68,17 +92,21 @@ public partial class App : Application
         var window = new CPUBoostSwitch.MainWindow();
         if (window.StartsHidden)
         {
-            // Запуск при входе в Windows: окно не мигает на экране и на панели задач.
+            // Запуск при входе в Windows или по команде: окно не мигает на экране и на панели задач.
             window.ShowActivated = false;
             window.ShowInTaskbar = false;
             window.WindowState = WindowState.Minimized;
         }
         MainWindow = window;
         window.Show();
+
+        // Приложение не было запущено: стартуем в трее и выполняем команду после загрузки.
+        if (command is not null) _ = window.ExecuteCommandAsync(command);
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _pipeCts?.Cancel();
         _showWait?.Unregister(null);
         _showEvent?.Dispose();
         SensorService.Close();
@@ -90,6 +118,76 @@ public partial class App : Application
         }
         base.OnExit(e);
     }
+
+    // ---------- Команды от других запусков (именованный канал) ----------
+
+    /// <summary>Отправляет команду запущенному экземпляру и ждёт код результата.</summary>
+    private static int SendToRunningInstance(CliCommand command)
+    {
+        try
+        {
+            using var client = new NamedPipeClientStream(".", CommandPipeName, PipeDirection.InOut, PipeOptions.CurrentUserOnly);
+            // Первый экземпляр мог только что стартовать: Connect сам повторяет попытки до тайм-аута.
+            client.Connect(5000);
+            using var writer = new StreamWriter(client, new UTF8Encoding(false), 1024, leaveOpen: true) { AutoFlush = true };
+            using var reader = new StreamReader(client, Encoding.UTF8, false, 1024, leaveOpen: true);
+            writer.WriteLine(command.ToWire());
+            var reply = reader.ReadLineAsync();
+            if (!reply.Wait(TimeSpan.FromSeconds(30))) return CliCommand.ExitFailed;
+            return int.TryParse(reply.Result, NumberStyles.None, CultureInfo.InvariantCulture, out var code) ? code : CliCommand.ExitFailed;
+        }
+        catch (Exception error)
+        {
+            WriteCrashLog("CLI", error);
+            return CliCommand.ExitFailed;
+        }
+    }
+
+    private void StartCommandServer()
+    {
+        _pipeCts = new CancellationTokenSource();
+        var token = _pipeCts.Token;
+        _ = Task.Run(() => CommandServerLoopAsync(token));
+    }
+
+    private async Task CommandServerLoopAsync(CancellationToken token)
+    {
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                // CurrentUserOnly: подключиться может только тот же пользователь Windows.
+                await using var server = new NamedPipeServerStream(CommandPipeName, PipeDirection.InOut, 1,
+                    PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                await server.WaitForConnectionAsync(token);
+                using var reader = new StreamReader(server, Encoding.UTF8, false, 1024, leaveOpen: true);
+                await using var writer = new StreamWriter(server, new UTF8Encoding(false), 1024, leaveOpen: true) { AutoFlush = true };
+
+                var line = await reader.ReadLineAsync(token);
+                var code = CliCommand.ExitInvalid;
+                if (line is not null && CliCommand.FromWire(line) is { } command)
+                {
+                    var operation = Dispatcher.InvokeAsync(() =>
+                        (MainWindow as CPUBoostSwitch.MainWindow)?.ExecuteCommandAsync(command)
+                        ?? Task.FromResult(CliCommand.ExitFailed));
+                    code = await await operation.Task;
+                }
+                await writer.WriteLineAsync(code.ToString(CultureInfo.InvariantCulture));
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (Exception error)
+            {
+                WriteCrashLog("CLI pipe", error);
+                try { await Task.Delay(1000, token); }
+                catch (OperationCanceledException) { break; }
+            }
+        }
+    }
+
+    // ---------- Ошибки ----------
 
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {

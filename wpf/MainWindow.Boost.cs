@@ -133,12 +133,13 @@ public partial class MainWindow
         gamePath is not null && _settings.GameBoostModes.ContainsKey(gamePath);
 
     /// <summary>
-    /// Режимы AC/DC, которые включаются, пока запущена игра. Собственный режим игры действует
-    /// и от сети, и от батареи; без него — значения профиля «Максимум». Полноэкранные приложения
-    /// (gamePath = null) всегда используют «Максимум».
+    /// Режимы AC/DC, которые действуют, пока запущена игра. Ручная команда (--boost) важнее игры.
+    /// Собственный режим игры действует и от сети, и от батареи; без него — значения профиля
+    /// «Максимум». Полноэкранные приложения (gamePath = null) всегда используют «Максимум».
     /// </summary>
     private (int Ac, int Dc) GameTarget(string? gamePath)
     {
+        if (ActiveManualTarget() is { } manual) return manual;
         if (gamePath is not null && _settings.GameBoostModes.TryGetValue(gamePath, out var mode)) return (mode, mode);
         var max = Presets["max"];
         return (max.Ac, max.Dc);
