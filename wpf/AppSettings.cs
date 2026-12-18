@@ -18,13 +18,17 @@ internal sealed class AppSettings
     /// <summary>Режимы PERFBOOSTMODE, которые можно назначить отдельной игре.</summary>
     public static readonly int[] AllowedGameBoostModes = { 2, 4, 5 };
 
-    /// <summary>Горячие клавиши по умолчанию. Пустая строка в настройках — действие без горячей клавиши.</summary>
+    /// <summary>
+    /// Горячие клавиши по умолчанию. Пустая строка в настройках — действие без горячей клавиши.
+    /// «По кругу» (cycle) по умолчанию не назначена, чтобы не занимать сочетание без спроса.
+    /// </summary>
     public static readonly IReadOnlyDictionary<string, string> DefaultHotkeys = new Dictionary<string, string>
     {
         ["eco"] = "Ctrl+Alt+1",
         ["balance"] = "Ctrl+Alt+2",
         ["max"] = "Ctrl+Alt+3",
         ["toggle"] = "Ctrl+Alt+B",
+        ["cycle"] = "",
     };
 
     [JsonPropertyName("language")] public string Language { get; set; } = Loc.Auto;
