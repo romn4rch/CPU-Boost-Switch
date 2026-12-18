@@ -7,7 +7,8 @@ namespace CPUBoostSwitch;
 
 /// <summary>
 /// Advanced Boost Control (3.3.0): режим PERFBOOSTMODE 0–6 для каждого профиля отдельно
-/// от сети (AC) и от батареи (DC) и мгновенное применение изменений к активному профилю.
+/// от сети (AC) и от батареи (DC), мгновенное применение изменений к активному профилю
+/// и отдельный режим Boost для каждой игры из списка.
 /// </summary>
 public partial class MainWindow
 {
@@ -123,5 +124,56 @@ public partial class MainWindow
             case ("max", true): _settings.BoostMaxAc = mode; break;
             default: _settings.BoostMaxDc = mode; break;
         }
+    }
+
+    // ---------- Режим Boost для отдельной игры ----------
+
+    /// <summary>Есть ли у игры собственный режим (иначе используется профиль «Максимум»).</summary>
+    private bool HasGameBoostMode(string? gamePath) =>
+        gamePath is not null && _settings.GameBoostModes.ContainsKey(gamePath);
+
+    /// <summary>
+    /// Режимы AC/DC, которые включаются, пока запущена игра. Собственный режим игры действует
+    /// и от сети, и от батареи; без него — значения профиля «Максимум». Полноэкранные приложения
+    /// (gamePath = null) всегда используют «Максимум».
+    /// </summary>
+    private (int Ac, int Dc) GameTarget(string? gamePath)
+    {
+        if (gamePath is not null && _settings.GameBoostModes.TryGetValue(gamePath, out var mode)) return (mode, mode);
+        var max = Presets["max"];
+        return (max.Ac, max.Dc);
+    }
+
+    private static string GameModeText(string source, int mode) =>
+        $"{source} · {ModeDescription(mode)} ({mode})";
+
+    private (string Key, string Name)[] GameBoostOptions()
+    {
+        var options = new List<(string Key, string Name)> { ("max", L("«{0}»", PresetName("max"))) };
+        options.AddRange(BoostModeOptions().Where(option => option.Key is "2" or "4" or "5"));
+        return options.ToArray();
+    }
+
+    private string GameBoostKey(string path) =>
+        _settings.GameBoostModes.TryGetValue(path, out var mode) ? mode.ToString(CultureInfo.InvariantCulture) : "max";
+
+    private void SetGameBoostMode(string path, string key)
+    {
+        if (GameBoostKey(path) == key) return; // начальная установка значения списка
+        if (key == "max")
+        {
+            _settings.GameBoostModes.Remove(path);
+        }
+        else if (int.TryParse(key, NumberStyles.Integer, CultureInfo.InvariantCulture, out var mode)
+                 && AppSettings.AllowedGameBoostModes.Contains(mode))
+        {
+            _settings.GameBoostModes[path] = mode;
+        }
+        else return;
+
+        _store.Save(_settings);
+        // Если эта игра сейчас запущена, новый режим применится на ближайшей проверке.
+        _nextGameApplyAttempt = DateTime.MinValue;
+        SetFooter(L("Сохранено"));
     }
 }

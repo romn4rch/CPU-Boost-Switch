@@ -15,6 +15,9 @@ internal sealed class AppSettings
         "video.ui", "microsoft.media.player", "powerpnt", "explorer", "applicationframehost",
     };
 
+    /// <summary>Режимы PERFBOOSTMODE, которые можно назначить отдельной игре.</summary>
+    public static readonly int[] AllowedGameBoostModes = { 2, 4, 5 };
+
     /// <summary>Горячие клавиши по умолчанию. Пустая строка в настройках — действие без горячей клавиши.</summary>
     public static readonly IReadOnlyDictionary<string, string> DefaultHotkeys = new Dictionary<string, string>
     {
@@ -53,6 +56,8 @@ internal sealed class AppSettings
     [JsonPropertyName("auto_dc_profile")] public string AutoDcProfile { get; set; } = "eco";
     [JsonPropertyName("game_enabled")] public bool GameEnabled { get; set; }
     [JsonPropertyName("game_paths")] public List<string> GamePaths { get; set; } = new();
+    /// <summary>Собственный режим Boost игры (путь → 2, 4 или 5). Нет записи — профиль «Максимум».</summary>
+    [JsonPropertyName("game_boost_modes")] public Dictionary<string, int> GameBoostModes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Устаревшее поле 3.1 (одна игра). Переносится в GamePaths и больше не сохраняется.</summary>
     [JsonPropertyName("game_path")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -119,6 +124,20 @@ internal sealed class AppSettings
             .Select(path => path.Trim().Trim('"'))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+
+        // Режимы игр: только игры из списка и только разрешённые значения; сравнение путей без учёта регистра.
+        var gameModes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (GameBoostModes is not null)
+        {
+            foreach (var (rawPath, mode) in GameBoostModes)
+            {
+                if (string.IsNullOrWhiteSpace(rawPath) || !AllowedGameBoostModes.Contains(mode)) continue;
+                var path = rawPath.Trim().Trim('"');
+                var listed = GamePaths.FirstOrDefault(game => string.Equals(game, path, StringComparison.OrdinalIgnoreCase));
+                if (listed is not null) gameModes[listed] = mode;
+            }
+        }
+        GameBoostModes = gameModes;
 
         FullscreenExclusions ??= new List<string>(DefaultFullscreenExclusions);
         FullscreenExclusions = FullscreenExclusions
@@ -310,6 +329,14 @@ internal sealed class GameSnapshot : PowerSnapshot
 {
     [JsonPropertyName("scheme")] public string Scheme { get; set; } = "";
     [JsonPropertyName("game")] public string Game { get; set; } = "";
+    /// <summary>
+    /// Режимы, которые включил игровой профиль. По ним после игры проверяется, не сменил ли
+    /// пользователь режим вручную. Нет значения (снимок из 3.2) — игровой режим был 2/2.
+    /// </summary>
+    [JsonPropertyName("target_ac")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? TargetAc { get; set; }
+    [JsonPropertyName("target_dc")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? TargetDc { get; set; }
+
+    [JsonIgnore] public (int Ac, int Dc) Target => (TargetAc ?? 2, TargetDc ?? 2);
 }
 
 internal sealed class HistoryEntry
