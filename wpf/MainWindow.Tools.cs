@@ -420,7 +420,7 @@ public partial class MainWindow
             _store.Save(_settings);
             TelemetryService.PreferPreciseSensors = _settings.SensorSource == "precise";
             _lastAutoKey = null;
-            _cachedGame = null;
+            _cachedRunningGames.Clear();
             ApplyTheme();
             RegisterHotkeys();
             RefreshEvents();

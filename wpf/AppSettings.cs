@@ -54,6 +54,7 @@ internal sealed class AppSettings
     [JsonPropertyName("auto_dc_profile")] public string AutoDcProfile { get; set; } = "eco";
     [JsonPropertyName("game_enabled")] public bool GameEnabled { get; set; }
     [JsonPropertyName("game_paths")] public List<string> GamePaths { get; set; } = new();
+    [JsonPropertyName("game_boost_modes")] public Dictionary<string, int> GameBoostModes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Устаревшее поле 3.1 (одна игра). Переносится в GamePaths и больше не сохраняется.</summary>
     [JsonPropertyName("game_path")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -125,6 +126,15 @@ internal sealed class AppSettings
             .Select(path => path.Trim().Trim('"'))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+        GameBoostModes ??= new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var gameBoostModes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (path, mode) in GameBoostModes)
+        {
+            var normalizedPath = path?.Trim().Trim('"');
+            if (!string.IsNullOrWhiteSpace(normalizedPath) && mode is 2 or 4 or 5)
+                gameBoostModes.TryAdd(normalizedPath, mode);
+        }
+        GameBoostModes = gameBoostModes;
 
         FullscreenExclusions ??= new List<string>(DefaultFullscreenExclusions);
         FullscreenExclusions = FullscreenExclusions
@@ -330,6 +340,8 @@ internal sealed class GameSnapshot : PowerSnapshot
 {
     [JsonPropertyName("scheme")] public string Scheme { get; set; } = "";
     [JsonPropertyName("game")] public string Game { get; set; } = "";
+    [JsonPropertyName("applied_ac")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? AppliedAc { get; set; }
+    [JsonPropertyName("applied_dc")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? AppliedDc { get; set; }
 }
 
 internal sealed class HistoryEntry

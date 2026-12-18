@@ -427,5 +427,12 @@
   "Обновлён режим Boost профиля «{0}»": "Updated Boost mode for profile “{0}”",
   "Агрессивный, гарантированная частота": "Aggressive at guaranteed frequency",
   "Эффективный агрессивный, гарантированная частота": "Efficient aggressive at guaranteed frequency",
-  "PERFBOOSTMODE должен быть от 0 до 6.": "PERFBOOSTMODE must be between 0 and 6."
+  "PERFBOOSTMODE должен быть от 0 до 6.": "PERFBOOSTMODE must be between 0 and 6.",
+  "Игровой профиль ({0}): режим Boost {1}/{2}": "Game profile ({0}): Boost mode {1}/{2}",
+  "{0} — режим Boost {1}": "{0} — Boost mode {1}",
+  "Сохранён режим игры: {0}": "Saved game mode: {0}",
+  "Профиль «Максимум» (по умолчанию)": "“Maximum” profile (default)",
+  "2 — Агрессивный": "2 — Aggressive",
+  "4 — Эффективный агрессивный": "4 — Efficient aggressive",
+  "5 — Агрессивный, гарантированная частота": "5 — Aggressive at guaranteed frequency"
 }
