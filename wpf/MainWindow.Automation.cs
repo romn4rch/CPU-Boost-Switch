@@ -178,8 +178,9 @@ public partial class MainWindow
                     if (_settings.AutoPower && _lastPowerSource is { } onAc)
                     {
                         var key = onAc ? _settings.AutoAcProfile : _settings.AutoDcProfile;
-                        desiredAc = Presets[key].Ac;
-                        desiredDc = Presets[key].Dc;
+                        var modes = _settings.GetBoostModes(key);
+                        desiredAc = modes.Ac;
+                        desiredDc = modes.Dc;
                         desiredExtras = PresetExtras(key);
                     }
                     var schemeGuid = snapshot.Scheme;
@@ -275,10 +276,7 @@ public partial class MainWindow
     private string? CurrentPresetKey()
     {
         if (_modes is not { } modes) return null;
-        if (modes == (0, 0)) return "eco";
-        if (modes == (2, 0)) return "balance";
-        if (modes == (2, 2)) return "max";
-        return null;
+        return new[] { "eco", "balance", "max" }.FirstOrDefault(key => _settings.GetBoostModes(key) == modes);
     }
 
     private async Task ApplyExtrasNowAsync(PowerExtras extras)
@@ -591,6 +589,18 @@ public partial class MainWindow
     private void BuildAdvancedPowerCard(StackPanel body)
     {
         var card = CardPanel(body, L("РАСШИРЕННОЕ УПРАВЛЕНИЕ ПИТАНИЕМ"));
+        card.Children.Add(Paragraph(L("Режим Boost для профилей (PERFBOOSTMODE)"), 14, true, "TextBrush"));
+        foreach (var preset in new[] { "eco", "balance", "max" })
+        {
+            card.Children.Add(Paragraph(L("«{0}»", PresetName(preset)), 13, true, "TextBrush", new Thickness(0, 10, 0, 0)));
+            var modes = _settings.GetBoostModes(preset);
+            card.Children.Add(BoostModeSelector(preset, true, modes.Ac));
+            card.Children.Add(BoostModeSelector(preset, false, modes.Dc));
+        }
+        card.Children.Add(Paragraph(
+            L("Режимы 3–6 могут не влиять на старых CPU (без HWP/CPPC)."),
+            12, false, "MutedBrush", new Thickness(0, 8, 0, 0)));
+
         card.Children.Add(Paragraph(L("Максимальное состояние процессора в режиме «Экономия»"), 14, true, "TextBrush"));
         NumberRow(card, L("От сети, % (5–100)"), _settings.EcoMaxStateAc.ToString(CultureInfo.InvariantCulture), box => SaveEcoLimit(box, true));
         NumberRow(card, L("От батареи, % (5–100)"), _settings.EcoMaxStateDc.ToString(CultureInfo.InvariantCulture), box => SaveEcoLimit(box, false));
@@ -605,6 +615,47 @@ public partial class MainWindow
         card.Children.Add(Paragraph(
             L("Активная — сначала ускоряются вентиляторы, пассивная — сначала снижается частота. На многих ноутбуках параметр скрыт или игнорируется прошивкой. Исходные значения возвращает кнопка «Восстановить настройки Windows»."),
             12, false, "MutedBrush", new Thickness(0, 10, 0, 0)));
+    }
+
+    private UIElement BoostModeSelector(string preset, bool ac, int selected)
+    {
+        var options = new[]
+        {
+            (0, L("0 — Выключен (экономия)")),
+            (1, L("1 — Включён (обычный)")),
+            (2, L("2 — Агрессивный (быстрый, больше нагрев)")),
+            (3, L("3 — Эффективный (экономия энергии)")),
+            (4, L("4 — Эффективный агрессивный (быстро, меньше нагрева)")),
+            (5, L("5 — Агрессивный, гарантированная частота (без турбо-пиков)")),
+            (6, L("6 — Эффективный агрессивный, гарантированная частота")),
+        };
+        return ChoiceRow(L(ac ? "От сети (AC)" : "От батареи (DC)"),
+            options.Select(option => (option.Item1.ToString(CultureInfo.InvariantCulture), option.Item2)).ToArray(),
+            selected.ToString(CultureInfo.InvariantCulture),
+            value => SaveBoostMode(preset, ac, int.Parse(value, CultureInfo.InvariantCulture)), 360);
+    }
+
+    private void SaveBoostMode(string preset, bool ac, int value)
+    {
+        var active = CurrentPresetKey() == preset;
+        var current = _settings.GetBoostModes(preset);
+        if ((ac ? current.Ac : current.Dc) == value) return;
+        _settings.BoostModes[preset] = new BoostModePair
+        {
+            Ac = ac ? value : current.Ac,
+            Dc = ac ? current.Dc : value,
+        };
+        _store.Save(_settings);
+        AddHistory(L("Сохранён режим Boost для «{0}» ({1}): {2}", PresetName(preset), ac ? "AC" : "DC", value), "blue");
+        if (!active) return;
+        if (_settings.GameOverride is not null || _thermalActive || _manualBoostOverride)
+        {
+            AddHistory(L("Сохранено, применится после выхода из игры"), "yellow");
+            return;
+        }
+        var modes = _settings.GetBoostModes(preset);
+        _ = ApplyModesAsync(modes.Ac, modes.Dc, L("Обновлён режим Boost профиля «{0}»", PresetName(preset)),
+            preset, quiet: true, extras: PresetExtras(preset));
     }
 
     private UIElement CoolingSelector(string preset, string value)

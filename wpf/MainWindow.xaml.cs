@@ -58,6 +58,7 @@ public partial class MainWindow : Window
     private string? _lastAutoKey;
     private bool? _lastPowerSource;
     private bool _thermalActive;
+    private bool _manualBoostOverride;
     private bool _thermalSensorWarned;
     private bool _gameWasRunning;
     private bool _gameRestoreBusy;
@@ -394,12 +395,15 @@ public partial class MainWindow : Window
         2 => L("Агрессивный"),
         3 => L("Эффективный"),
         4 => L("Эффективный агрессивный"),
+        5 => L("Агрессивный, гарантированная частота"),
+        6 => L("Эффективный агрессивный, гарантированная частота"),
         _ => L("Режим {0}", mode),
     };
 
     private void SelectPreset((int Ac, int Dc) modes)
     {
-        var selected = modes == (0, 0) ? "eco" : modes == (2, 0) ? "balance" : modes == (2, 2) ? "max" : "";
+        var selected = new[] { "eco", "balance", "max" }
+            .FirstOrDefault(key => _settings.GetBoostModes(key) == modes) ?? "";
         SetPresetCard(EcoPresetButton, EcoPresetDot, selected == "eco");
         SetPresetCard(BalancePresetButton, BalancePresetDot, selected == "balance");
         SetPresetCard(MaxPresetButton, MaxPresetDot, selected == "max");
@@ -512,7 +516,9 @@ public partial class MainWindow : Window
     private async Task<bool> ApplyPresetAsync(string name, string? description = null, bool quiet = false)
     {
         if (!Presets.TryGetValue(name, out var preset)) return false;
-        var applied = await ApplyModesAsync(preset.Ac, preset.Dc,
+        var modes = _settings.GetBoostModes(name);
+        _manualBoostOverride = false;
+        var applied = await ApplyModesAsync(modes.Ac, modes.Dc,
             description ?? L("Выбран режим «{0}»", PresetName(name)), name, quiet: quiet, extras: PresetExtras(name));
         if (applied && name != "eco" && _settings.LastBoostPreset != name)
         {
@@ -653,7 +659,7 @@ public partial class MainWindow : Window
         {
             var preset = onAc ? _settings.AutoAcProfile : _settings.AutoDcProfile;
             var key = $"{onAc}:{_scheme.Guid}";
-            var desired = Presets[preset];
+            var desired = _settings.GetBoostModes(preset);
             if (_lastAutoKey != key && _modes != (desired.Ac, desired.Dc))
             {
                 var description = onAc
@@ -752,16 +758,16 @@ public partial class MainWindow : Window
             var presetKey = _settings.AutoPower && state.OnAc is { } onAc
                 ? (onAc ? _settings.AutoAcProfile : _settings.AutoDcProfile)
                 : _settings.LastPreset;
-            var preset = Presets[presetKey];
             var tooHot = state.Wmi.TemperatureC is { } temperature && _settings.ThermalEnabled && temperature >= _settings.ThermalLimit;
-            var desired = tooHot ? (Ac: 0, Dc: 0) : (Ac: preset.Ac, Dc: preset.Dc);
+            var presetModes = _settings.GetBoostModes(presetKey);
+            var desired = tooHot ? (Ac: 0, Dc: 0) : presetModes;
             var presetExtras = tooHot ? PowerExtras.None : PresetExtras(presetKey);
 
             if (tooHot && current != (0, 0))
             {
                 _settings.ThermalOverrides[scheme.Guid] = new PowerSnapshot
                 {
-                    Name = scheme.Name, Ac = preset.Ac, Dc = preset.Dc,
+                    Name = scheme.Name, Ac = presetModes.Ac, Dc = presetModes.Dc,
                     SavedAt = DateTime.Now.ToString("O", CultureInfo.InvariantCulture),
                 };
                 _thermalActive = true;

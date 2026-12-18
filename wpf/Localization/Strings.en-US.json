@@ -410,5 +410,22 @@
   "Краткая сводка на английском для баг-репорта на GitHub: версии, процессор, датчики, права и состояние схемы питания. Пути к играм и журнал не включаются.": "A short English summary for GitHub bug reports: versions, CPU, sensors, permissions and power plan state. Game paths and the log are not included.",
   "Скопировать диагностику": "Copy diagnostics",
   "Скопировано в буфер обмена": "Copied to the clipboard",
-  "Буфер обмена занят другой программой — попробуйте ещё раз": "The clipboard is busy in another program — try again"
+  "Буфер обмена занят другой программой — попробуйте ещё раз": "The clipboard is busy in another program — try again",
+  "Режим Boost для профилей (PERFBOOSTMODE)": "Boost mode per profile (PERFBOOSTMODE)",
+  "Режимы 3–6 могут не влиять на старых CPU (без HWP/CPPC).": "Modes 3–6 may have no effect on older CPUs (without HWP/CPPC).",
+  "0 — Выключен (экономия)": "0 — Disabled (power saving)",
+  "1 — Включён (обычный)": "1 — Enabled (normal)",
+  "2 — Агрессивный (быстрый, больше нагрев)": "2 — Aggressive (fast, more heat)",
+  "3 — Эффективный (экономия энергии)": "3 — Efficient enabled (power saving)",
+  "4 — Эффективный агрессивный (быстро, меньше нагрева)": "4 — Efficient aggressive (fast, less heat)",
+  "5 — Агрессивный, гарантированная частота (без турбо-пиков)": "5 — Aggressive at guaranteed frequency (no turbo peaks)",
+  "6 — Эффективный агрессивный, гарантированная частота": "6 — Efficient aggressive at guaranteed frequency",
+  "От сети (AC)": "On AC power",
+  "От батареи (DC)": "On battery (DC)",
+  "Сохранён режим Boost для «{0}» ({1}): {2}": "Saved Boost mode for “{0}” ({1}): {2}",
+  "Сохранено, применится после выхода из игры": "Saved; it will apply after the game exits",
+  "Обновлён режим Boost профиля «{0}»": "Updated Boost mode for profile “{0}”",
+  "Агрессивный, гарантированная частота": "Aggressive at guaranteed frequency",
+  "Эффективный агрессивный, гарантированная частота": "Efficient aggressive at guaranteed frequency",
+  "PERFBOOSTMODE должен быть от 0 до 6.": "PERFBOOSTMODE must be between 0 and 6."
 }

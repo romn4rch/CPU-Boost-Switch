@@ -23,6 +23,7 @@ internal static class PowerControl
     private static readonly Guid BoostModeGuid = new(BoostMode);
     private static readonly Guid ThrottleMaxGuid = new("bc5038f7-23e0-4960-96da-33abaf5935ec");
     private static readonly Guid CoolingPolicyGuid = new("94d3a615-a899-4ac5-ae2b-e4d8f634367f");
+    private static int _boostModeUnhidden;
     private static readonly Regex GuidPattern = new(@"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", RegexOptions.Compiled);
     private static readonly Regex HexPattern = new(@"0x([0-9a-fA-F]{8})", RegexOptions.Compiled);
     private static readonly Encoding OemEncoding = CreateOemEncoding();
@@ -63,6 +64,7 @@ internal static class PowerControl
 
     public static PowerScheme GetActiveScheme()
     {
+        EnsureBoostModeVisible();
         if (TryGetActiveSchemeNative(out var native)) return native;
 
         var output = Run("powercfg.exe", "/getactivescheme");
@@ -84,6 +86,8 @@ internal static class PowerControl
 
     public static (int Ac, int Dc) ApplyModes(string scheme, int ac, int dc)
     {
+        if (ac is < 0 or > 6 || dc is < 0 or > 6)
+            throw new ArgumentOutOfRangeException(nameof(ac), "PERFBOOSTMODE должен быть от 0 до 6.");
         var previous = ReadModes(scheme);
         try
         {
@@ -145,11 +149,23 @@ internal static class PowerControl
 
     private static void WriteModes(string scheme, int ac, int dc)
     {
+        EnsureBoostModeVisible();
         if (Guid.TryParse(scheme, out var schemeGuid) && TryWriteModesNative(schemeGuid, ac, dc)) return;
 
         Run("powercfg.exe", $"/setacvalueindex {scheme} {SubProcessor} {BoostMode} {ac}");
         Run("powercfg.exe", $"/setdcvalueindex {scheme} {SubProcessor} {BoostMode} {dc}");
         Run("powercfg.exe", $"/setactive {scheme}");
+    }
+
+    private static void EnsureBoostModeVisible()
+    {
+        if (Volatile.Read(ref _boostModeUnhidden) != 0) return;
+        try
+        {
+            Run("powercfg.exe", $"/attributes {SubProcessor} {BoostMode} -ATTRIB_HIDE");
+            Volatile.Write(ref _boostModeUnhidden, 1);
+        }
+        catch { }
     }
 
     private static int? ReadIndex(Guid schemeGuid, Guid setting, bool ac)

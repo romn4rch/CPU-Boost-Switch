@@ -24,6 +24,13 @@ internal sealed class AppSettings
         ["toggle"] = "Ctrl+Alt+B",
     };
 
+    public static readonly IReadOnlyDictionary<string, BoostModePair> DefaultBoostModes = new Dictionary<string, BoostModePair>
+    {
+        ["eco"] = new() { Ac = 0, Dc = 0 },
+        ["balance"] = new() { Ac = 2, Dc = 0 },
+        ["max"] = new() { Ac = 2, Dc = 2 },
+    };
+
     [JsonPropertyName("language")] public string Language { get; set; } = Loc.Auto;
     [JsonPropertyName("themeMode")] public string ThemeMode { get; set; } = "light";
     [JsonPropertyName("useWindowsAccent")] public bool UseWindowsAccent { get; set; }
@@ -31,6 +38,8 @@ internal sealed class AppSettings
     [JsonPropertyName("history")] public List<HistoryEntry> History { get; set; } = new();
     [JsonPropertyName("last_preset")] public string LastPreset { get; set; } = "balance";
     [JsonPropertyName("last_boost_preset")] public string LastBoostPreset { get; set; } = "max";
+    [JsonPropertyName("boost_modes")] public Dictionary<string, BoostModePair?> BoostModes { get; set; } =
+        DefaultBoostModes.ToDictionary(entry => entry.Key, entry => (BoostModePair?)new BoostModePair { Ac = entry.Value.Ac, Dc = entry.Value.Dc }, StringComparer.OrdinalIgnoreCase);
     [JsonPropertyName("auto_power")] public bool AutoPower { get; set; }
     [JsonPropertyName("thermal_enabled")] public bool ThermalEnabled { get; set; }
     [JsonPropertyName("thermal_limit")] public double ThermalLimit { get; set; } = 85;
@@ -75,6 +84,19 @@ internal sealed class AppSettings
         if (ThemeMode is not ("light" or "dark" or "system")) ThemeMode = "light";
         if (LastPreset is not ("eco" or "balance" or "max")) LastPreset = "balance";
         if (LastBoostPreset is not ("balance" or "max")) LastBoostPreset = "max";
+        BoostModes ??= new Dictionary<string, BoostModePair?>(StringComparer.OrdinalIgnoreCase);
+        BoostModes = DefaultBoostModes.ToDictionary(
+            entry => entry.Key,
+            entry =>
+            {
+                var stored = BoostModes.FirstOrDefault(pair => string.Equals(pair.Key, entry.Key, StringComparison.OrdinalIgnoreCase)).Value;
+                return (BoostModePair?)new BoostModePair
+                {
+                    Ac = stored?.Ac is >= 0 and <= 6 ? stored.Ac : entry.Value.Ac,
+                    Dc = stored?.Dc is >= 0 and <= 6 ? stored.Dc : entry.Value.Dc,
+                };
+            },
+            StringComparer.OrdinalIgnoreCase);
         if (AutoAcProfile is not ("eco" or "balance" or "max")) AutoAcProfile = "max";
         if (AutoDcProfile is not ("eco" or "balance" or "max")) AutoDcProfile = "eco";
         if (SensorSource is not ("precise" or "acpi")) SensorSource = "precise";
@@ -129,6 +151,14 @@ internal sealed class AppSettings
     }
 
     private static string NormalizeCooling(string? value) => value is "active" or "passive" ? value : "keep";
+
+    public (int Ac, int Dc) GetBoostModes(string preset)
+    {
+        var fallback = DefaultBoostModes[preset];
+        return BoostModes.TryGetValue(preset, out var value) && value is not null
+            ? (value.Ac ?? fallback.Ac ?? 0, value.Dc ?? fallback.Dc ?? 0)
+            : (fallback.Ac ?? 0, fallback.Dc ?? 0);
+    }
 
     public void AddEvent(string text, string color = "blue")
     {
@@ -266,6 +296,12 @@ internal sealed class SettingsStore
         return JsonSerializer.Deserialize<AppSettings>(json, JsonOptions)
                ?? throw new InvalidDataException("Файл не содержит настроек CPU Boost Switch.");
     }
+}
+
+internal sealed class BoostModePair
+{
+    [JsonPropertyName("ac")] public int? Ac { get; set; }
+    [JsonPropertyName("dc")] public int? Dc { get; set; }
 }
 
 internal class PowerSnapshot
