@@ -79,6 +79,11 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _settings = _store.Load();
+        _store.SaveFailed += error => Dispatcher.InvokeAsync(() =>
+        {
+            if (_store.LastSaveError != null)
+                SetFooter(L("Настройки не сохранены: {0}", Loc.Msg(error)), true);
+        });
         // Язык применяем до первого показа окна: тексты из XAML запоминаются как исходные.
         Loc.SetLanguage(_settings.Language);
         Loc.TranslateTree(this);
@@ -127,11 +132,12 @@ public partial class MainWindow : Window
             catch (Exception error) { SetFooter(L("Автозапуск: {0}", Loc.Msg(error.Message)), true); }
         }
 
-        if (_startupLaunch && _settings.ApplyStartup)
-        {
+        if (_settings.GameOverride?.NeedsApproval == true)
+            RecoveryWarning(L("Снимок из резервной копии требует подтверждения."));
+        else if (_settings.GameOverride != null)
             await RecoverGameOverrideAsync();
-            if (!_gameWasRunning) await ApplyStartupProfileAsync();
-        }
+        else if (_startupLaunch && _settings.ApplyStartup)
+            await ApplyStartupProfileAsync();
 
         _telemetryTimer.Start();
         _ = RefreshTelemetryAsync();
@@ -413,9 +419,9 @@ public partial class MainWindow : Window
     /// </param>
     /// <param name="quiet">Не показывать всплывающее уведомление трея (например, когда показывается OSD).</param>
     /// <param name="extras">Макс. состояние процессора и политика охлаждения; null-поля не меняются.</param>
-    private async Task<bool> ApplyModesAsync(int ac, int dc, string description, string? preset = null, bool thermalAction = false, bool quiet = false, PowerExtras? extras = null)
+    private async Task<bool> ApplyModesAsync(int ac, int dc, string description, string? preset = null, bool thermalAction = false, bool quiet = false, PowerExtras? extras = null, string? gameSource = null)
     {
-        if (_applyBusy)
+        if (_applyBusy || _gameRestoreBusy)
         {
             SetFooter(L("Подождите, применяются настройки…"));
             return false;
@@ -439,6 +445,12 @@ public partial class MainWindow : Window
                 return false;
             }
 
+            if (gameSource != null)
+            {
+                if (_realExit || _recoveryPaused) return false;
+                extras = new GameProfileRecovery(_store, _settings, new WindowsGamePower())
+                    .Prepare(scheme, current, currentExtras, gameSource, (ac, dc), extras ?? PowerExtras.None);
+            }
             var writeExtras = extras is { IsEmpty: false };
             if (current != (ac, dc) || writeExtras)
             {
@@ -471,6 +483,12 @@ public partial class MainWindow : Window
             _modes = verified;
             _extras = newExtras;
             _powerStateError = null;
+            if (gameSource != null && _settings.GameOverride is { } applied)
+            {
+                // The previous target is valid only while a transition is unconfirmed.
+                applied.PreviousAc = null;
+                applied.PreviousDc = null;
+            }
             if (preset is not null) _settings.LastPreset = preset;
             _store.Save(_settings);
             AddHistory(description, "green");
@@ -644,7 +662,8 @@ public partial class MainWindow : Window
         // Игры из списка, полноэкранные приложения и задержка возврата — см. MainWindow.Automation.cs.
         await CheckBoostSourcesAsync();
 
-        if (!_gameWasRunning && _settings.AutoPower && telemetry.OnAc is { } onAc && _scheme is not null && !_applyBusy)
+        if (!_gameWasRunning && _settings.GameOverride is null && !_gameRestoreBusy && !_realExit &&
+            _settings.AutoPower && telemetry.OnAc is { } onAc && _scheme is not null && !_applyBusy)
         {
             var preset = onAc ? _settings.AutoAcProfile : _settings.AutoDcProfile;
             var key = $"{onAc}:{_scheme.Guid}";

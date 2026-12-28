@@ -429,6 +429,11 @@ public partial class MainWindow
 
     private void ImportSettings()
     {
+        if (_applyBusy || _gameRestoreBusy)
+        {
+            SetFooterWarning(L("Подождите, применяются настройки…"));
+            return;
+        }
         var dialog = new OpenFileDialog
         {
             Title = L("Импорт настроек CPU Boost Switch"),
@@ -452,8 +457,9 @@ public partial class MainWindow
             imported.ApplyStartup = _settings.ApplyStartup;
             imported.Normalize();
 
+            if (_applyBusy || _gameRestoreBusy) throw new InvalidOperationException(L("Подождите, применяются настройки…"));
+            if (!_store.Save(imported)) throw new IOException(_store.LastSaveError);
             _settings = imported;
-            _store.Save(_settings);
             TelemetryService.PreferPreciseSensors = _settings.SensorSource == "precise";
             _lastAutoKey = null;
             _cachedGame = null;
