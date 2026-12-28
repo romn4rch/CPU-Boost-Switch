@@ -65,7 +65,7 @@ internal static class PowerControl
     {
         if (TryGetActiveSchemeNative(out var native)) return native;
 
-        var output = Run("powercfg.exe", "/getactivescheme");
+        var output = Run("/getactivescheme");
         var guid = GuidPattern.Match(output).Value;
         if (guid.Length == 0) throw new InvalidOperationException("Windows не вернула активную схему питания: " + output.Trim());
         var nameMatch = Regex.Match(output, @"\((.*?)\)");
@@ -74,21 +74,34 @@ internal static class PowerControl
 
     public static (int Ac, int Dc) ReadModes(string scheme)
     {
-        if (Guid.TryParse(scheme, out var schemeGuid) && TryReadModesNative(schemeGuid, out var native)) return native;
+        var schemeGuid = ParseScheme(scheme);
+        if (TryReadModesNative(schemeGuid, out var native)) return native;
 
-        var output = Run("powercfg.exe", $"/query {scheme} {SubProcessor} {BoostMode}");
+        var output = Run("/query", schemeGuid.ToString("D"), SubProcessor, BoostMode);
         var values = HexPattern.Matches(output).Select(match => int.Parse(match.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToArray();
         if (values.Length < 2) throw new InvalidOperationException("Не удалось прочитать параметры CPU Boost из схемы питания.");
         return (values[^2], values[^1]);
     }
 
+    private static Guid ParseScheme(string scheme) =>
+        Guid.TryParseExact(scheme, "D", out var id) && id != Guid.Empty
+            ? id : throw new ArgumentException("Invalid power scheme GUID.", nameof(scheme));
+
     public static (int Ac, int Dc) ApplyModes(string scheme, int ac, int dc)
     {
-        var previous = ReadModes(scheme);
+        var id = ParseScheme(scheme);
+        return ApplyVerified(ac, dc, () => ReadModes(scheme), (a, d) => WriteModes(id, a, d));
+    }
+
+    internal static (int Ac, int Dc) ApplyVerified(int ac, int dc, Func<(int Ac, int Dc)> read, Action<int, int> write)
+    {
+        if (ac is < 0 or > 6) throw new ArgumentOutOfRangeException(nameof(ac));
+        if (dc is < 0 or > 6) throw new ArgumentOutOfRangeException(nameof(dc));
+        var previous = read();
         try
         {
-            WriteModes(scheme, ac, dc);
-            var actual = ReadModes(scheme);
+            write(ac, dc);
+            var actual = read();
             if (actual != (ac, dc)) throw new InvalidOperationException($"Повторная проверка получила AC {actual.Ac} и DC {actual.Dc} вместо {ac} и {dc}.");
             return actual;
         }
@@ -96,8 +109,8 @@ internal static class PowerControl
         {
             try
             {
-                WriteModes(scheme, previous.Ac, previous.Dc);
-                if (ReadModes(scheme) != previous) throw new InvalidOperationException("Windows не подтвердила возврат предыдущих значений.");
+                write(previous.Ac, previous.Dc);
+                if (read() != previous) throw new InvalidOperationException("Windows не подтвердила возврат предыдущих значений.");
             }
             catch (Exception rollback)
             {
@@ -143,13 +156,14 @@ internal static class PowerControl
 
     public static string OpenPowerSettingsUri => "ms-settings:powersleep";
 
-    private static void WriteModes(string scheme, int ac, int dc)
+    private static void WriteModes(Guid schemeGuid, int ac, int dc)
     {
-        if (Guid.TryParse(scheme, out var schemeGuid) && TryWriteModesNative(schemeGuid, ac, dc)) return;
+        if (TryWriteModesNative(schemeGuid, ac, dc)) return;
 
-        Run("powercfg.exe", $"/setacvalueindex {scheme} {SubProcessor} {BoostMode} {ac}");
-        Run("powercfg.exe", $"/setdcvalueindex {scheme} {SubProcessor} {BoostMode} {dc}");
-        Run("powercfg.exe", $"/setactive {scheme}");
+        var scheme = schemeGuid.ToString("D");
+        Run("/setacvalueindex", scheme, SubProcessor, BoostMode, ac.ToString(CultureInfo.InvariantCulture));
+        Run("/setdcvalueindex", scheme, SubProcessor, BoostMode, dc.ToString(CultureInfo.InvariantCulture));
+        Run("/setactive", scheme);
     }
 
     private static int? ReadIndex(Guid schemeGuid, Guid setting, bool ac)
@@ -235,22 +249,28 @@ internal static class PowerControl
         catch { return false; }
     }
 
-    private static string Run(string executable, string arguments)
+    internal static ProcessStartInfo PowerCfgStart(params string[] arguments)
     {
-        using var process = new Process
+        var system = Environment.SystemDirectory;
+        if (!Path.IsPathFullyQualified(system)) throw new IOException("System directory unavailable.");
+        var start = new ProcessStartInfo(Path.Combine(system, "powercfg.exe"))
         {
-            StartInfo = new ProcessStartInfo
-            {
-                FileName = executable,
-                Arguments = arguments,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardOutputEncoding = OemEncoding,
-                StandardErrorEncoding = OemEncoding,
-            }
+            WorkingDirectory = system,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = OemEncoding,
+            StandardErrorEncoding = OemEncoding,
         };
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        return start;
+    }
+
+    private static string Run(params string[] arguments)
+    {
+        using var process = new Process { StartInfo = PowerCfgStart(arguments) };
+        var executable = process.StartInfo.FileName;
         process.Start();
 
         // Читаем оба потока одновременно: иначе процесс может заблокироваться,

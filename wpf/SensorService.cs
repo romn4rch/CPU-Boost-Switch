@@ -173,31 +173,34 @@ internal static class SensorService
         _lastUpdate = DateTime.MinValue;
     }
 
-    /// <summary>
-    /// Ставит PawnIO через winget. Если winget нет (урезанные сборки Windows) или он вернул
-    /// ошибку, открывает официальную страницу загрузки PawnIO в браузере.
-    /// </summary>
+    internal static ProcessStartInfo? PawnIoStart(string? trustedClient)
+    {
+        if (trustedClient == null || !Path.IsPathFullyQualified(trustedClient)) return null;
+        return new ProcessStartInfo(trustedClient)
+        {
+            WorkingDirectory = Path.GetDirectoryName(trustedClient)!,
+            UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true,
+            ArgumentList =
+            {
+                "install", "--id", PawnIoWingetId, "--exact", "--source", "winget", "--silent",
+                "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"
+            }
+        };
+    }
+
     public static async Task<PawnIoInstallResult> InstallPawnIoAsync()
     {
         int exitCode;
         try
         {
-            using var process = new Process
+            var start = PawnIoStart(TrustedWinGet.Resolve());
+            if (start == null) return PawnIoInstallResult.Manual;
+            using var process = new Process { StartInfo = start };
+            using (File.Open(start.FileName, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
-                StartInfo = new ProcessStartInfo("winget")
-                {
-                    UseShellExecute = false, CreateNoWindow = true,
-                    RedirectStandardOutput = true, RedirectStandardError = true,
-                }
-            };
-            foreach (var argument in new[]
-                     {
-                         "install", "--id", PawnIoWingetId, "--exact", "--silent",
-                         "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity",
-                     })
-                process.StartInfo.ArgumentList.Add(argument);
-
-            process.Start();
+                if (!process.Start()) return PawnIoInstallResult.Manual;
+            }
             var output = process.StandardOutput.ReadToEndAsync();
             var errors = process.StandardError.ReadToEndAsync();
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
@@ -205,17 +208,15 @@ internal static class SensorService
             catch (OperationCanceledException)
             {
                 try { process.Kill(true); } catch { }
-                OpenDownloadPage();
-                return PawnIoInstallResult.OpenedDownloadPage;
+                return PawnIoInstallResult.Manual;
             }
             await Task.WhenAll(output, errors);
             exitCode = process.ExitCode;
         }
-        catch (Win32Exception)
+        catch (Exception error) when (error is Win32Exception or IOException or UnauthorizedAccessException
+            or System.Security.SecurityException or NotSupportedException)
         {
-            // winget не найден
-            OpenDownloadPage();
-            return PawnIoInstallResult.OpenedDownloadPage;
+            return PawnIoInstallResult.Manual;
         }
 
         // Драйвер может стартовать не мгновенно.
@@ -230,8 +231,7 @@ internal static class SensorService
         }
 
         App.WriteCrashLog("PawnIO", new InvalidOperationException($"winget завершился с кодом {exitCode}, драйвер не обнаружен."));
-        OpenDownloadPage();
-        return PawnIoInstallResult.OpenedDownloadPage;
+        return PawnIoInstallResult.Manual;
     }
 
     public static void OpenDownloadPage()
@@ -248,5 +248,5 @@ internal static class SensorService
 internal enum PawnIoInstallResult
 {
     Installed,
-    OpenedDownloadPage,
+    Manual,
 }
