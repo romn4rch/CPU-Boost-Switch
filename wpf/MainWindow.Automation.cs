@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using Microsoft.Win32;
+using WinForms = System.Windows.Forms;
 
 namespace CPUBoostSwitch;
 
@@ -41,6 +42,12 @@ public partial class MainWindow
     /// </summary>
     private async Task CheckBoostSourcesAsync()
     {
+        if (_recoveryPaused || _gameRestoreBusy || _realExit || _thermalActive) return;
+        if (_settings.GameOverride?.Restore != null)
+        {
+            await FinishGameProfileAsync();
+            return;
+        }
         string? source = null;
         string? gamePath = null;
         if (_settings.GameEnabled && _settings.GamePaths.Count > 0)
@@ -68,6 +75,7 @@ public partial class MainWindow
             if (app is not null) source = L("{0} (полноэкранный режим)", app);
         }
 
+        if (_recoveryPaused || _gameRestoreBusy || _realExit) return;
         if (source is not null)
         {
             _sourceGoneSince = null;
@@ -78,18 +86,7 @@ public partial class MainWindow
                 _gameWasRunning = true;
                 _boostSource = source;
                 _nextGameApplyAttempt = DateTime.MinValue;
-                if (_settings.GameOverride is null && _scheme is not null && _modes is { } current)
-                {
-                    var snapshot = new GameSnapshot
-                    {
-                        Scheme = _scheme.Guid, Name = _scheme.Name, Ac = current.Ac, Dc = current.Dc, Game = source,
-                        SavedAt = DateTime.Now.ToString("O", CultureInfo.InvariantCulture),
-                        TargetAc = target.Ac, TargetDc = target.Dc,
-                    };
-                    snapshot.SetExtras(_extras);
-                    _settings.GameOverride = snapshot;
-                    _store.Save(_settings);
-                }
+                // The snapshot is taken from a fresh read immediately before applying.
                 AddHistory(L("Игровой профиль: {0}", source), "blue");
                 if (!_settings.OsdEnabled)
                     Notify(L("Игровой профиль"), ownMode
@@ -103,15 +100,9 @@ public partial class MainWindow
                     ? L("Игровой профиль: {0}", GameModeText(source, target.Ac))
                     : L("Игровой профиль ({0}): режим «Максимум»", source);
                 // Игровой режим временный: preset = null, чтобы не перезаписать профиль автозапуска.
-                if (await ApplyModesAsync(target.Ac, target.Dc, description, quiet: true, extras: PresetExtras("max")))
+                if (await ApplyModesAsync(target.Ac, target.Dc, description, quiet: true,
+                        extras: PresetExtras("max"), gameSource: source))
                 {
-                    // Запоминаем фактический игровой режим: по нему после игры проверяется ручная смена.
-                    if (_settings.GameOverride is { } snapshot && snapshot.Target != target)
-                    {
-                        snapshot.TargetAc = target.Ac;
-                        snapshot.TargetDc = target.Dc;
-                        _store.Save(_settings);
-                    }
                     ShowOsd(L("Игровой профиль"), ownMode
                         ? L("CPU Boost: {0}", GameModeText(source, target.Ac))
                         : L("{0} — режим «Максимум»", source), OsdGreen);
@@ -203,84 +194,112 @@ public partial class MainWindow
         return latest;
     }
 
-    private async Task FinishGameProfileAsync()
+    private bool _recoveryPaused;
+    private WrapPanel? _recoveryActions;
+
+    private void PauseRecovery(bool paused)
     {
-        if (_gameRestoreBusy) return;
+        _recoveryPaused = paused;
+        if (_recoveryActions != null)
+            _recoveryActions.Visibility = paused ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void EndGameSession()
+    {
+        _gameWasRunning = false;
+        _boostSource = null;
+        _sourceGoneSince = null;
+        _lastAutoKey = null;
+        _nextGameApplyAttempt = DateTime.MinValue;
+    }
+
+    private async Task FinishGameProfileAsync(bool retry = false)
+    {
+        if (_gameRestoreBusy || _applyBusy || (!retry && (_recoveryPaused || _settings.GameOverride?.NeedsApproval == true))) return;
+        if (_settings.GameOverride is not { } snapshot)
+        {
+            EndGameSession();
+            return;
+        }
+        if (_thermalActive)
+        {
+            if (retry) SetFooterWarning(L("Восстановление отложено до остывания процессора."));
+            return;
+        }
         _gameRestoreBusy = true;
         try
         {
-            var snapshot = _settings.GameOverride;
-            if (snapshot is not null)
+            PowerSnapshot? automatic = null;
+            if (_settings.AutoPower && (_lastPowerSource ?? TelemetryService.ReadOnAc()) is { } onAc)
             {
-                try
-                {
-                    var desiredAc = snapshot.Ac;
-                    var desiredDc = snapshot.Dc;
-                    var desiredExtras = snapshot.Extras;
-                    if (_settings.AutoPower && _lastPowerSource is { } onAc)
-                    {
-                        var key = onAc ? _settings.AutoAcProfile : _settings.AutoDcProfile;
-                        desiredAc = Presets[key].Ac;
-                        desiredDc = Presets[key].Dc;
-                        desiredExtras = PresetExtras(key);
-                    }
-                    var schemeGuid = snapshot.Scheme;
-                    var expected = snapshot.Target;
-                    var warning = await Task.Run(() =>
-                    {
-                        // Если пользователь сам поменял режим во время игры — не трогаем.
-                        if (PowerControl.ReadModes(schemeGuid) != expected) return null;
-                        PowerControl.ApplyModes(schemeGuid, desiredAc, desiredDc);
-                        return PowerControl.WriteExtras(schemeGuid, desiredExtras);
-                    });
-                    ReportExtrasWarning(warning);
-                    var source = string.IsNullOrEmpty(snapshot.Game) ? _boostSource ?? L("игра") : snapshot.Game;
-                    AddHistory(L("Игровой профиль завершён ({0}): восстановлен предыдущий режим", Loc.Msg(source)), "green");
-                    if (_settings.OsdEnabled) ShowOsd(L("Игровой профиль завершён"), L("Предыдущий режим CPU Boost восстановлен"), OsdBlue);
-                    else Notify(L("Игровой профиль завершён"), L("Предыдущий режим CPU Boost восстановлен."));
-                }
-                catch (Exception error) { SetFooter(L("Не удалось восстановить режим после игры: {0}", Loc.Msg(error.Message)), true); }
+                var key = onAc ? _settings.AutoAcProfile : _settings.AutoDcProfile;
+                automatic = new PowerSnapshot { Ac = Presets[key].Ac, Dc = Presets[key].Dc };
+                automatic.SetExtras(PresetExtras(key));
             }
-            _settings.GameOverride = null;
-            _gameWasRunning = false;
-            _boostSource = null;
-            _sourceGoneSince = null;
-            _lastAutoKey = null;
-            _nextGameApplyAttempt = DateTime.MinValue;
-            _store.Save(_settings);
+            var recovery = new GameProfileRecovery(_store, _settings, new WindowsGamePower());
+            var result = await recovery.RestoreAsync(automatic);
+            if (result == RestoreResult.ChangedExternally)
+            {
+                RecoveryWarning(L("Схема или режим изменены. Снимок сохранён."));
+                return;
+            }
+            PauseRecovery(false);
+            EndGameSession();
+            var message = L("Игровой профиль завершён ({0}). Параметры питания проверены.", Loc.Msg(snapshot.Game));
+            AddHistory(message, "green");
+            if (_settings.OsdEnabled) ShowOsd(L("Игровой профиль завершён"), message, OsdBlue);
+            else Notify(L("Игровой профиль завершён"), message);
+        }
+        catch (Exception error)
+        {
+            RecoveryWarning(L("Не удалось восстановить режим после игры: {0}", Loc.Msg(error.Message)));
+        }
+        finally
+        {
+            _gameRestoreBusy = false;
             await RefreshPowerStateAsync();
         }
-        finally { _gameRestoreBusy = false; }
+    }
+
+    private void RecoveryWarning(string message)
+    {
+        EndGameSession();
+        PauseRecovery(true);
+        var text = message + " " + L("Повторите восстановление в настройках игрового профиля.");
+        SetFooter(text, true);
+        AddHistory(text, "yellow");
+        Notify(L("Игровой профиль"), text, WinForms.ToolTipIcon.Warning);
     }
 
     private async Task RecoverGameOverrideAsync()
     {
-        var snapshot = _settings.GameOverride;
-        if (snapshot is null) return;
-        if (_settings.GameEnabled && _settings.GamePaths.Count > 0)
+        if (_settings.GameOverride is not { } snapshot) return;
+        if (snapshot.Restore is null)
         {
             var paths = _settings.GamePaths.ToList();
-            if (await Task.Run(() => FindRunningGame(paths)) is not null)
+            if ((_settings.GameEnabled && await Task.Run(() => FindRunningGame(paths)) is not null)
+                || (_settings.FullscreenAuto && FullscreenWatcher.DetectFullscreenApp(_settings.FullscreenExclusions) != null))
             {
                 _gameWasRunning = true;
+                _boostSource = snapshot.Game;
                 return;
             }
         }
-        try
-        {
-            var expected = snapshot.Target;
-            var warning = await Task.Run(() =>
-            {
-                if (PowerControl.ReadModes(snapshot.Scheme) != expected) return null;
-                PowerControl.ApplyModes(snapshot.Scheme, snapshot.Ac, snapshot.Dc);
-                return PowerControl.WriteExtras(snapshot.Scheme, snapshot.Extras);
-            });
-            ReportExtrasWarning(warning);
-            _settings.GameOverride = null;
-            _store.Save(_settings);
-            AddHistory(L("Восстановлен профиль после незавершённого игрового режима"), "yellow");
-        }
-        catch (Exception error) { SetFooter(L("Восстановление игрового профиля: {0}", Loc.Msg(error.Message)), true); }
+        await FinishGameProfileAsync();
+    }
+
+    private void DiscardGameSnapshot()
+    {
+        if (!_recoveryPaused || _gameRestoreBusy || _applyBusy) return;
+        if (MessageBox.Show(this, L("Удалить снимок без восстановления? Текущие параметры питания останутся без изменений."),
+            L("Игровой профиль"), MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+            return;
+        if (!_store.SaveGameOverride(_settings, null)) return;
+        PauseRecovery(false);
+        EndGameSession();
+        if (_lastPowerSource is { } onAc && _scheme != null)
+            _lastAutoKey = $"{onAc}:{_scheme.Guid}";
+        AddHistory(L("Снимок игрового профиля удалён пользователем."), "yellow");
     }
 
     // ---------- Расширенное управление питанием ----------
@@ -320,7 +339,7 @@ public partial class MainWindow
 
     private async Task ApplyExtrasNowAsync(PowerExtras extras)
     {
-        if (extras.IsEmpty || _scheme is null) return;
+        if (extras.IsEmpty || _scheme is null || _gameRestoreBusy || _applyBusy) return;
         var scheme = _scheme.Guid;
         try
         {
@@ -429,6 +448,14 @@ public partial class MainWindow
     private void BuildGameCard(StackPanel body)
     {
         var card = CardPanel(body, L("ИГРОВОЙ ПРОФИЛЬ"));
+        _recoveryActions = new WrapPanel { Visibility = _recoveryPaused ? Visibility.Visible : Visibility.Collapsed };
+        var retry = new Button { Content = L("Повторить восстановление"), Style = (Style)FindResource("FlatButton") };
+        retry.Click += async (_, _) => await FinishGameProfileAsync(retry: true);
+        var discard = new Button { Content = L("Удалить снимок…"), Style = (Style)FindResource("FlatButton") };
+        discard.Click += (_, _) => DiscardGameSnapshot();
+        _recoveryActions.Children.Add(retry);
+        _recoveryActions.Children.Add(discard);
+        card.Children.Add(_recoveryActions);
         var game = MakeCheckBox(L("Включать «Максимум», пока запущена игра из списка"), _settings.GameEnabled);
         game.Checked += (_, _) => { _settings.GameEnabled = true; _store.Save(_settings); AddHistory(L("Игровой профиль включён"), "blue"); };
         game.Unchecked += async (_, _) =>

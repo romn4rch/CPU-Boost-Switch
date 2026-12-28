@@ -7,6 +7,13 @@ namespace CPUBoostSwitch;
 
 internal sealed class AppSettings
 {
+    internal AppSettings WithGameOverride(GameSnapshot? snapshot)
+    {
+        var copy = (AppSettings)MemberwiseClone();
+        copy.GameOverride = snapshot;
+        return copy;
+    }
+
     /// <summary>Процессы, которые не включают «Максимум» в полноэкранном режиме: браузеры, плееры, презентации.</summary>
     public static readonly string[] DefaultFullscreenExclusions =
     {
@@ -182,52 +189,85 @@ internal sealed class AppSettings
 internal sealed class SettingsStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
-    public string FilePath { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "CPUBoostSwitch", "settings.json");
+    private static readonly object Gate = new();
+    private byte[]? _observed;
+    private bool _loaded;
+    private bool _valid;
 
-    /// <summary>Сообщение для пользователя, если файл настроек был повреждён.</summary>
+    public SettingsStore() : this(Path.Combine(Environment.GetFolderPath(
+        Environment.SpecialFolder.LocalApplicationData), "CPUBoostSwitch", "settings.json")) { }
+
+    internal SettingsStore(string path) => FilePath = path;
+
+    public string FilePath { get; }
+    public bool RecoveredBackup { get; private set; }
     public string? LoadWarning { get; private set; }
-
-    /// <summary>Текст последней ошибки записи настроек (null, если запись прошла успешно).</summary>
     public string? LastSaveError { get; private set; }
+    public event Action<string>? SaveFailed;
+
+    private static AppSettings Parse(byte[] bytes)
+    {
+        using var input = new MemoryStream(bytes, writable: false);
+        var value = JsonSerializer.Deserialize<AppSettings>(input, JsonOptions)
+            ?? throw new JsonException();
+        value.Normalize();
+        return value;
+    }
 
     public AppSettings Load()
     {
-        string? json = null;
-        try
+        lock (Gate)
         {
-            if (File.Exists(FilePath))
-            {
-                json = File.ReadAllText(FilePath);
-                var value = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions);
-                if (value is not null)
-                {
-                    value.Normalize();
-                    return value;
-                }
-            }
-        }
-        catch (Exception error)
-        {
-            // Не теряем файл молча: сохраняем копию повреждённых настроек рядом с оригиналом.
-            var backupName = $"settings.corrupt-{DateTime.Now:yyyyMMdd-HHmmss}.json";
+            _loaded = _valid = RecoveredBackup = false;
+            LoadWarning = null;
             try
             {
-                File.Copy(FilePath, Path.Combine(Path.GetDirectoryName(FilePath)!, backupName), true);
-                LoadWarning = $"Файл настроек повреждён и сброшен. Копия сохранена как {backupName}.";
+                using var file = new SettingsFile(FilePath);
+                _observed = file.Read();
+                if (_observed != null)
+                {
+                    try
+                    {
+                        var settings = Parse(_observed);
+                        _loaded = _valid = true;
+                        return settings;
+                    }
+                    catch (JsonException)
+                    {
+                        // Do not overwrite an unreadable primary or the last good backup.
+                        var copy = $"settings.corrupt-{Guid.NewGuid():N}.json";
+                        using (var output = File.Open(Path.Combine(Path.GetDirectoryName(FilePath)!, copy),
+                                   FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                        {
+                            output.Write(_observed);
+                            output.Flush(true);
+                        }
+                        LoadWarning = $"Файл настроек повреждён. Копия сохранена как {copy}.";
+                    }
+                }
+                var result = new AppSettings();
+                if (file.Read(backup: true) is { } previous)
+                {
+                    result = Parse(previous);
+                    RecoveredBackup = true;
+                    LoadWarning = "Настройки восстановлены из резервной копии.";
+                }
+                if (_observed != null) Salvage(System.Text.Encoding.UTF8.GetString(_observed), result);
+                if (result.GameOverride is { } recovered) recovered.NeedsApproval = true;
+                result.Normalize();
+                _loaded = true;
+                return result;
             }
-            catch
+            catch (Exception error)
             {
-                LoadWarning = "Файл настроек повреждён и сброшен к значениям по умолчанию.";
+                // Window_Loaded logs warnings via AddHistory, which itself calls Save.
+                // Leave the store read-only until a successful reload.
+                LoadWarning = $"Не удалось прочитать настройки. Запись отключена: {error.Message}";
+                var defaults = new AppSettings();
+                defaults.Normalize();
+                return defaults;
             }
-            App.WriteCrashLog("Settings", error);
         }
-
-        var settings = new AppSettings();
-        if (json is not null) Salvage(json, settings);
-        settings.Normalize();
-        return settings;
     }
 
     /// <summary>
@@ -258,20 +298,47 @@ internal sealed class SettingsStore
 
     public bool Save(AppSettings settings)
     {
-        try
+        string failure;
+        lock (Gate)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            var temporary = FilePath + ".tmp";
-            File.WriteAllText(temporary, JsonSerializer.Serialize(settings, JsonOptions));
-            File.Move(temporary, FilePath, true);
-            LastSaveError = null;
-            return true;
+            try
+            {
+                if (!_loaded) throw new IOException("Настройки не загружены. Перезапустите приложение.");
+                var data = JsonSerializer.SerializeToUtf8Bytes(settings, JsonOptions);
+                using var file = new SettingsFile(FilePath);
+                var current = file.Read();
+                if ((current is null) != (_observed is null) || !current.AsSpan().SequenceEqual(_observed))
+                    throw new IOException("Настройки изменены другим процессом. Перезапустите приложение.");
+                if (_valid && data.AsSpan().SequenceEqual(current))
+                {
+                    LastSaveError = null;
+                    return true;
+                }
+                if (_valid && current != null) file.Commit(current, backup: true);
+                file.Commit(data);
+                _observed = data;
+                _valid = true;
+                LastSaveError = null;
+                return true;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or
+                JsonException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+            {
+                failure = LastSaveError = error.Message;
+            }
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        SaveFailed?.Invoke(failure);
+        return false;
+    }
+
+    // Publish a snapshot transition in memory only if the same state reached disk.
+    public bool SaveGameOverride(AppSettings settings, GameSnapshot? next)
+    {
+        lock (Gate)
         {
-            LastSaveError = error.Message;
-            App.WriteCrashLog("Settings save", error);
-            return false;
+            if (!Save(settings.WithGameOverride(next))) return false;
+            settings.GameOverride = next;
+            return true;
         }
     }
 
@@ -331,6 +398,13 @@ internal class PowerSnapshot
 
 internal sealed class GameSnapshot : PowerSnapshot
 {
+    [JsonPropertyName("needs_approval")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool NeedsApproval { get; set; }
+    internal GameSnapshot Copy() => (GameSnapshot)MemberwiseClone();
+    [JsonPropertyName("restore")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public PowerSnapshot? Restore { get; set; }
+    [JsonPropertyName("game_extras")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public PowerExtras? GameExtras { get; set; }
+    [JsonPropertyName("previous_ac")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? PreviousAc { get; set; }
+    [JsonPropertyName("previous_dc")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? PreviousDc { get; set; }
     [JsonPropertyName("scheme")] public string Scheme { get; set; } = "";
     [JsonPropertyName("game")] public string Game { get; set; } = "";
     /// <summary>

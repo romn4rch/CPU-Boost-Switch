@@ -45,6 +45,10 @@ jobs:
         shell: pwsh
         run: ./tests/Updater/Run.ps1
 
+      - name: Verify settings commits and game profile recovery
+        shell: pwsh
+        run: ./tests/Settings/Run.ps1
+
       - name: Report build errors to the pull request
         if: failure() && steps.build.outcome == 'failure' && github.event_name == 'pull_request'
         shell: pwsh
