@@ -68,34 +68,39 @@ public partial class App : Application
         }
 
         // Только один экземпляр: второй запуск передаёт команду первому или просит показать окно.
-        _instanceMutex = new Mutex(true, MutexName, out var createdNew);
-        if (!createdNew)
+        try
         {
-            var exitCode = CliCommand.ExitOk;
-            if (command is not null)
+            _instanceMutex = InstanceObjects.Acquire(MutexName, out var first);
+            if (!first)
             {
-                exitCode = SendToRunningInstance(command);
-            }
-            else if (!IsSilentStart(e.Args))
-            {
-                try
+                _instanceMutex.Dispose();
+                _instanceMutex = null;
+                using var existing = InstanceObjects.ShowEvent(ShowEventName, false);
+                if (command != null) Shutdown(SendToRunningInstance(command));
+                else
                 {
-                    using var existing = EventWaitHandle.OpenExisting(ShowEventName);
-                    existing.Set();
+                    if (!IsSilentStart(e.Args)) existing.Set();
+                    Shutdown(CliCommand.ExitOk);
                 }
-                catch { /* первый экземпляр ещё не успел создать событие */ }
+                return;
             }
-            _instanceMutex.Dispose();
-            _instanceMutex = null;
-            Shutdown(exitCode);
+
+            _showEvent = InstanceObjects.ShowEvent(ShowEventName, true);
+            _showWait = ThreadPool.RegisterWaitForSingleObject(_showEvent, (_, _) =>
+                Dispatcher.BeginInvoke(new Action(() => (MainWindow as CPUBoostSwitch.MainWindow)?.ShowFromAnotherInstance())),
+                null, Timeout.Infinite, false);
+            StartCommandServer();
+        }
+        catch (Exception error) when (error is UnauthorizedAccessException or IOException or
+            WaitHandleCannotBeOpenedException or System.Security.SecurityException or System.ComponentModel.Win32Exception)
+        {
+            WriteCrashLog("Startup IPC", error);
+            if (command == null)
+                MessageBox.Show(Loc.T("Конфликт объектов запуска. Закройте другие экземпляры приложения и повторите попытку."),
+                    "CPU Boost Switch", MessageBoxButton.OK, MessageBoxImage.Warning);
+            Shutdown(CliCommand.ExitFailed);
             return;
         }
-
-        _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
-        _showWait = ThreadPool.RegisterWaitForSingleObject(_showEvent, (_, _) =>
-            Dispatcher.BeginInvoke(new Action(() => (MainWindow as CPUBoostSwitch.MainWindow)?.ShowFromAnotherInstance())),
-            null, Timeout.Infinite, false);
-        StartCommandServer();
 
         base.OnStartup(e);
         // Окно OSD тоже считается окном приложения, поэтому выходим по закрытию главного окна.
@@ -161,21 +166,19 @@ public partial class App : Application
     {
         _pipeCts = new CancellationTokenSource();
         var token = _pipeCts.Token;
-        _ = Task.Run(() => CommandServerLoopAsync(token));
+        var server = InstanceObjects.Pipe(CommandPipeName);
+        _ = Task.Run(() => CommandServerLoopAsync(server, token));
     }
 
-    private async Task CommandServerLoopAsync(CancellationToken token)
+    private async Task CommandServerLoopAsync(NamedPipeServerStream server, CancellationToken token)
     {
+        await using var lifetime = server;
         while (!token.IsCancellationRequested)
         {
             try
             {
-                // CurrentUserOnly: подключиться может только тот же пользователь Windows.
-                await using var server = new NamedPipeServerStream(CommandPipeName, PipeDirection.InOut, 1,
-                    PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 await server.WaitForConnectionAsync(token);
                 using var reader = new StreamReader(server, Encoding.UTF8, false, 1024, leaveOpen: true);
-                await using var writer = new StreamWriter(server, new UTF8Encoding(false), 1024, leaveOpen: true) { AutoFlush = true };
 
                 var line = await reader.ReadLineAsync(token);
                 var code = CliCommand.ExitInvalid;
@@ -186,7 +189,7 @@ public partial class App : Application
                         ?? Task.FromResult(CliCommand.ExitFailed));
                     code = await await operation.Task;
                 }
-                await writer.WriteLineAsync(code.ToString(CultureInfo.InvariantCulture));
+                await InstanceObjects.ReplyAsync(server, code, token);
             }
             catch (OperationCanceledException)
             {
@@ -197,6 +200,12 @@ public partial class App : Application
                 WriteCrashLog("CLI pipe", error);
                 try { await Task.Delay(1000, token); }
                 catch (OperationCanceledException) { break; }
+            }
+            finally
+            {
+                try { server.Disconnect(); }
+                catch (InvalidOperationException) { }
+                catch (IOException) { }
             }
         }
     }

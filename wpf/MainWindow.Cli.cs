@@ -10,13 +10,12 @@ public partial class MainWindow
     private string? _manualGame;
 
     /// <summary>Выполняет команду и возвращает код выхода для вызвавшего процесса.</summary>
-    internal async Task<int> ExecuteCommandAsync(CliCommand command)
+    internal Task<int> ExecuteCommandAsync(CliCommand command) =>
+        _commands.ExecuteAsync(() => ExecuteReadyAsync(command), TimeSpan.FromSeconds(15));
+
+    private async Task<int> ExecuteReadyAsync(CliCommand command)
     {
-        // Окно могло только что запуститься: ждём, пока будет прочитано состояние питания (до 15 с).
-        for (var i = 0; i < 60 && _modes is null; i++) await Task.Delay(250);
-        if (_modes is null) return CliCommand.ExitFailed;
-        // И пока закончится уже идущее применение режима (до 10 с).
-        for (var i = 0; i < 40 && (_applyBusy || _gameRestoreBusy); i++) await Task.Delay(250);
+        if (_modes is null || _realExit) return CliCommand.ExitFailed;
 
         if (command.Profile is { } profile)
         {

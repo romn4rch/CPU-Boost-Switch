@@ -1,5 +1,9 @@
 {
   "_language": "English",
+  "Размер файла превышает 1 МиБ.": "File size exceeds 1 MiB.",
+  "Не удалось проверить данные релиза GitHub.": "Could not validate GitHub release metadata.",
+  "Конфликт объектов запуска. Закройте другие экземпляры приложения и повторите попытку.": "Startup object conflict. Close other instances of the application and try again.",
+  "Установить драйвер PawnIO от namazso через WinGet (namazso.PawnIO)? Установка пройдёт без дополнительных запросов с автоматическим принятием соглашений пакета и источника. При отказе останется ACPI.": "Install the PawnIO driver by namazso via WinGet (namazso.PawnIO)? The installation will run silently and automatically accept the package and source agreements. Declining keeps ACPI.",
   "Ключ подписи обновлений не настроен.": "The release signing key is not configured.",
   "Недействительная подпись обновления.": "Invalid update signature.",
   "Небезопасный путь обновления. Выполните обновление вручную.": "Unsafe update path. Update manually.",

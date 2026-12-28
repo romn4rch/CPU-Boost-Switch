@@ -37,6 +37,10 @@ jobs:
         shell: pwsh
         run: ./tests/Updater/Run.ps1
 
+      - name: Test instance conflicts, input limits, game paths, release metadata, CLI and driver consent
+        shell: pwsh
+        run: ./tests/Guards/Run.ps1
+
       - name: Report build errors to the pull request
         if: failure() && steps.build.outcome == 'failure' && github.event_name == 'pull_request'
         shell: pwsh

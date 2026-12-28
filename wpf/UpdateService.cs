@@ -33,14 +33,49 @@ internal static class UpdateService
 
     public static async Task<UpdateInfo?> CheckAsync()
     {
-        using var response = await Http.GetAsync($"https://api.github.com/repos/{Repo}/releases/latest");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var response = await Http.GetAsync($"https://api.github.com/repos/{Repo}/releases/latest",
+            HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         response.EnsureSuccessStatusCode();
-        using var document = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());
-        var tag = document.RootElement.GetProperty("tag_name").GetString();
+        await response.Content.LoadIntoBufferAsync(InputLimits.MaxBytes, timeout.Token);
+        return ParseRelease(await response.Content.ReadAsStringAsync(timeout.Token));
+    }
+
+    internal static UpdateInfo? ParseRelease(string json)
+    {
+        static InvalidDataException Invalid() => new("Не удалось проверить данные релиза GitHub.");
+        static string Field(JsonElement obj, string field) =>
+            obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(field, out var value) &&
+            value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString())
+                ? value.GetString()! : throw Invalid();
+        JsonDocument parsed;
+        try { parsed = InputLimits.Parse(json); }
+        catch (JsonException) { throw Invalid(); }
+        using var document = parsed;
+        var root = document.RootElement;
+        var tag = Field(root, "tag_name");
         if (tag is not ['v', ..] || !Version.TryParse(tag[1..], out var latest) ||
             latest.Build < 0 || latest.Revision != -1 || tag != $"v{latest}")
-            throw new InvalidDataException("Invalid release tag.");
-        return latest > CurrentVersion ? new UpdateInfo(latest) : null;
+            throw Invalid();
+        if (latest <= CurrentVersion) return null;
+        if (Field(root, "html_url") != $"{Releases}/tag/{tag}" ||
+            !root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
+            throw Invalid();
+        var required = new HashSet<string>(StringComparer.Ordinal)
+        {
+            ReleaseManifest.Asset(latest, false), ReleaseManifest.Asset(latest, true),
+            "SHA256SUMS.txt", "SHA256SUMS.txt.sig"
+        };
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var asset in assets.EnumerateArray())
+        {
+            var name = Field(asset, "name");
+            if (!seen.Add(name) || Field(asset, "browser_download_url") !=
+                $"{Releases}/download/{tag}/{Uri.EscapeDataString(name)}") throw Invalid();
+            required.Remove(name);
+        }
+        if (required.Count != 0) throw Invalid();
+        return new UpdateInfo(latest);
     }
 
     // An inaccessible or malformed registration must not silently select portable mode.
