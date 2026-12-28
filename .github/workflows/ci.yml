@@ -37,6 +37,10 @@ jobs:
           dotnet build wpf/CPUBoostSwitch.Wpf.csproj -c Release 2>&1 | Tee-Object -FilePath build.log
           exit $LASTEXITCODE
 
+      - name: Verify Windows process paths, crash logging and IPC with an elevated token
+        shell: pwsh
+        run: ./tests/Windows/Run.ps1 -ExpectRole Administrator
+
       - name: Verify release signing, portable replacement and installer failures
         shell: pwsh
         run: ./tests/Updater/Run.ps1

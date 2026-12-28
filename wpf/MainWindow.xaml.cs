@@ -1270,8 +1270,11 @@ public partial class MainWindow : Window
             }
             else
             {
-                status.Text = L("winget недоступен или установка не удалась — открыта официальная страница PawnIO. После установки нажмите кнопку ещё раз.");
-                AddHistory(L("PawnIO: winget не сработал, открыта страница загрузки"), "yellow");
+                status.Text = L("Доверенный WinGet недоступен или установка не удалась. Остаётся ACPI. Установите PawnIO вручную и повторите проверку.");
+                AddHistory(status.Text, "yellow");
+                if (MessageBox.Show(this, L("Открыть официальный сайт PawnIO для ручной установки?"),
+                    "PawnIO", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+                    SensorService.OpenDownloadPage();
             }
         }
         catch (Exception error)

@@ -145,15 +145,14 @@ public partial class App : Application
     {
         try
         {
-            using var client = new NamedPipeClientStream(".", CommandPipeName, PipeDirection.InOut, PipeOptions.CurrentUserOnly);
-            // Первый экземпляр мог только что стартовать: Connect сам повторяет попытки до тайм-аута.
+            using var client = new NamedPipeClientStream(".", CommandPipeName, PipeDirection.InOut,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             client.Connect(5000);
             using var writer = new StreamWriter(client, new UTF8Encoding(false), 1024, leaveOpen: true) { AutoFlush = true };
-            using var reader = new StreamReader(client, Encoding.UTF8, false, 1024, leaveOpen: true);
             writer.WriteLine(command.ToWire());
-            var reply = reader.ReadLineAsync();
-            if (!reply.Wait(TimeSpan.FromSeconds(30))) return CliCommand.ExitFailed;
-            return int.TryParse(reply.Result, NumberStyles.None, CultureInfo.InvariantCulture, out var code) ? code : CliCommand.ExitFailed;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var reply = ReadMessageAsync(client, timeout.Token).GetAwaiter().GetResult();
+            return int.TryParse(reply, NumberStyles.None, CultureInfo.InvariantCulture, out var code) ? code : CliCommand.ExitFailed;
         }
         catch (Exception error)
         {
@@ -167,10 +166,43 @@ public partial class App : Application
         _pipeCts = new CancellationTokenSource();
         var token = _pipeCts.Token;
         var server = InstanceObjects.Pipe(CommandPipeName);
-        _ = Task.Run(() => CommandServerLoopAsync(server, token));
+        _ = Task.Run(() => CommandServerLoopAsync(server, command =>
+            Dispatcher.InvokeAsync(() =>
+                (MainWindow as CPUBoostSwitch.MainWindow)?.ExecuteCommandAsync(command)
+                ?? Task.FromResult(CliCommand.ExitFailed)).Task.Unwrap(), token));
     }
 
-    private async Task CommandServerLoopAsync(NamedPipeServerStream server, CancellationToken token)
+    internal const int MaxMessageBytes = 256;
+    internal static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(5);
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+
+    // The limit excludes LF or CRLF. Never dispatch a prefix, even on EOF.
+    internal static async Task<string?> ReadMessageAsync(Stream input, CancellationToken token)
+    {
+        var bytes = new byte[MaxMessageBytes + 2];
+        var used = 0;
+        while (used < bytes.Length)
+        {
+            var count = await input.ReadAsync(bytes.AsMemory(used), token).ConfigureAwait(false);
+            if (count == 0) return null;
+            var end = Array.IndexOf(bytes, (byte)'\n', used, count);
+            if (end >= 0)
+            {
+                if (end > 0 && bytes[end - 1] == '\r') end--;
+                if (end > MaxMessageBytes || Array.IndexOf(bytes, (byte)'\r', 0, end) >= 0) return null;
+                try { return StrictUtf8.GetString(bytes, 0, end); }
+                catch (DecoderFallbackException) { return null; }
+            }
+            used += count;
+            if (used > MaxMessageBytes && bytes[MaxMessageBytes] != '\r') return null;
+        }
+        return null;
+    }
+
+    internal static Task CommandServerLoopAsync(string name, Func<CliCommand, Task<int>> execute, CancellationToken token)
+        => CommandServerLoopAsync(InstanceObjects.Pipe(name), execute, token);
+
+    private static async Task CommandServerLoopAsync(NamedPipeServerStream server, Func<CliCommand, Task<int>> execute, CancellationToken token)
     {
         await using var lifetime = server;
         while (!token.IsCancellationRequested)
@@ -178,23 +210,23 @@ public partial class App : Application
             try
             {
                 await server.WaitForConnectionAsync(token);
-                using var reader = new StreamReader(server, Encoding.UTF8, false, 1024, leaveOpen: true);
-
-                var line = await reader.ReadLineAsync(token);
-                var code = CliCommand.ExitInvalid;
-                if (line is not null && CliCommand.FromWire(line) is { } command)
+                try
                 {
-                    var operation = Dispatcher.InvokeAsync(() =>
-                        (MainWindow as CPUBoostSwitch.MainWindow)?.ExecuteCommandAsync(command)
-                        ?? Task.FromResult(CliCommand.ExitFailed));
-                    code = await await operation.Task;
+                    string? line;
+                    using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token))
+                    {
+                        deadline.CancelAfter(ReadTimeout);
+                        line = await ReadMessageAsync(server, deadline.Token);
+                        deadline.Token.ThrowIfCancellationRequested();
+                    }
+                    var code = line != null && CliCommand.FromWire(line) is { } command
+                        ? await execute(command) : CliCommand.ExitInvalid;
+                    await InstanceObjects.ReplyAsync(server, code, token);
                 }
-                await InstanceObjects.ReplyAsync(server, code, token);
+                catch (IOException) { /* the client disconnected */ }
             }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
+            catch (OperationCanceledException) { /* expired connection only */ }
             catch (Exception error)
             {
                 WriteCrashLog("CLI pipe", error);
@@ -214,13 +246,13 @@ public partial class App : Application
 
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
-        WriteCrashLog("UI", e.Exception);
+        var logged = WriteCrashLog("UI", e.Exception);
         e.Handled = true;
         if (_errorDialogShown) return;
         _errorDialogShown = true;
         MessageBox.Show(
-            Loc.F("Произошла непредвиденная ошибка. Приложение продолжит работу.\n\n{0}\n\nПодробности записаны в файл:\n{1}",
-                Loc.Msg(e.Exception.Message), CrashLogPath),
+            logged ? Loc.F("Произошла непредвиденная ошибка. Приложение продолжит работу.\n\n{0}\n\nПодробности записаны в файл:\n{1}",
+                Loc.Msg(e.Exception.Message), CrashLogPath) : Loc.Msg(e.Exception.Message),
             "CPU Boost Switch", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
@@ -235,20 +267,17 @@ public partial class App : Application
         e.SetObserved();
     }
 
-    internal static void WriteCrashLog(string source, Exception error)
+    internal static bool WriteCrashLog(string source, Exception error)
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(CrashLogPath)!);
-            var info = new FileInfo(CrashLogPath);
-            if (info.Exists && info.Length > 1_000_000) info.Delete();
             var text = new StringBuilder()
                 .AppendLine($"[{DateTime.Now:dd.MM.yyyy HH:mm:ss}] {source}")
                 .AppendLine(error.ToString())
                 .AppendLine()
                 .ToString();
-            File.AppendAllText(CrashLogPath, text, Encoding.UTF8);
+            return CrashLog.TryWrite(CrashLogPath, text);
         }
-        catch { /* журнал ошибок не должен сам ронять приложение */ }
+        catch { return false; }
     }
 }
