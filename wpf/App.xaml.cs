@@ -19,8 +19,19 @@ public partial class App : Application
     private bool _errorDialogShown;
 
     [STAThread]
-    public static void Main()
+    public static void Main(string[] args)
     {
+        if (args is [UpdateStage.Switch])
+        {
+            try { UpdateStage.RunWorker(); }
+            catch (Exception error)
+            {
+                Environment.ExitCode = 1;
+                MessageBox.Show(error.Message, "CPU Boost Switch — Update failed",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            return;
+        }
         // Приложение запускается без App.xaml: окно создаётся в OnStartup
         // только для первого экземпляра.
         var app = new App();
@@ -100,6 +111,7 @@ public partial class App : Application
             window.WindowState = WindowState.Minimized;
         }
         MainWindow = window;
+        window.ContentRendered += (_, _) => UpdateStage.ConfirmStartup();
         window.Show();
 
         // Приложение не было запущено: стартуем в трее и выполняем команду после загрузки.

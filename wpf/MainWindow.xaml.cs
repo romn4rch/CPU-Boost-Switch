@@ -820,9 +820,12 @@ public partial class MainWindow : Window
         }
     }
 
-    private static string CopyKindText() => UpdateService.IsInstalledCopy()
-        ? L("Установленная копия: обновление через установщик.")
-        : L("Портативная копия: exe будет заменён новой версией.");
+    private static string CopyKindText() => UpdateService.CopyKind() switch
+    {
+        true => L("Установленная копия: обновление через установщик."),
+        false => L("Портативная копия: exe будет заменён новой версией."),
+        null => L("Не удалось определить тип установки.")
+    };
 
     private async Task CheckForUpdatesAsync(TextBlock status, Button check, Button apply)
     {
@@ -856,7 +859,11 @@ public partial class MainWindow : Window
     private async Task ApplyUpdateAsync(TextBlock status, Button apply)
     {
         if (_pendingUpdate is not { } info || _updateBusy) return;
-        var installed = UpdateService.IsInstalledCopy();
+        if (UpdateService.CopyKind() is not bool installed)
+        {
+            status.Text = L("Не удалось определить тип установки.");
+            return;
+        }
         var answer = MessageBox.Show(this,
             L("Скачать и установить CPU Boost Switch {0}?", info.Version) + "\n\n" +
             (installed
@@ -870,10 +877,7 @@ public partial class MainWindow : Window
         status.Text = L("Загрузка обновления…");
         try
         {
-            var file = await UpdateService.DownloadVerifiedAsync(info, installed);
-            status.Text = L("Контрольная сумма SHA-256 совпала. Установка…");
-            AddHistory(L("Обновление до {0}: файл загружен и проверен (SHA-256)", info.Version), "green");
-            UpdateService.ScheduleApply(file, installed);
+            await UpdateService.PrepareAsync(info, installed);
             ExitApplication();
         }
         catch (Exception error)
@@ -881,7 +885,7 @@ public partial class MainWindow : Window
             var message = Loc.Msg(error.Message);
             status.Text = L("Обновление не выполнено: {0}", message);
             AddHistory(L("Обновление не выполнено: {0}", message), "red");
-            if (MessageBox.Show(this, L("Открыть страницу релиза, чтобы скачать обновление вручную?"), L("Обновление"),
+            if (error is UnauthorizedAccessException && MessageBox.Show(this, L("Открыть страницу релиза, чтобы скачать обновление вручную?"), L("Обновление"),
                     MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
                 UpdateService.OpenReleasePage(info);
         }

@@ -5,7 +5,7 @@ name: Release
 #  2. Merge a change of <Version> in wpf/CPUBoostSwitch.Wpf.csproj into main:
 #     if release v<Version> does not exist yet, the workflow builds it and
 #     creates the tag and the GitHub Release automatically.
-# Every release contains SHA256SUMS.txt; the in-app updater verifies downloads with it.
+# The signing job uses a separate runner and the protected release-signing environment.
 on:
   push:
     tags:
@@ -17,14 +17,17 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
+  build:
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      skip: ${{ steps.ver.outputs.skip }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -35,17 +38,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ("${{ github.ref_type }}" -eq "tag") {
-            $v = "${{ github.ref_name }}".TrimStart('v')
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            $v = $env:GITHUB_REF_NAME.Substring(1)
           } else {
             [xml]$proj = Get-Content wpf/CPUBoostSwitch.Wpf.csproj
             $v = ($proj.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1).Version
           }
           if ([string]::IsNullOrWhiteSpace($v)) { throw "Version not found" }
           $v = $v.Trim()
+          if ($v -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or ([version]$v).ToString() -cne $v) { throw "Invalid version" }
           $tag = "v$v"
           $skip = "false"
-          if ("${{ github.ref_type }}" -ne "tag") {
+          if ($env:GITHUB_REF_TYPE -ne "tag") {
             gh release view $tag *> $null
             if ($LASTEXITCODE -eq 0) {
               $skip = "true"
@@ -85,38 +89,56 @@ jobs:
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVer=${{ steps.ver.outputs.version }}" CPUBoostSwitch.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Prepare assets and checksums
+      - name: Stage release binaries
         if: steps.ver.outputs.skip != 'true'
         shell: pwsh
         run: |
           $v = "${{ steps.ver.outputs.version }}"
-          New-Item -ItemType Directory -Force release | Out-Null
-          Copy-Item "dist\CPUBoostSwitch.exe" "release\CPUBoostSwitch_Portable_$v.exe"
-          Copy-Item "Output\CPUBoostSwitch_Setup_$v.exe" release
-          $lines = Get-ChildItem release\*.exe | Sort-Object Name | ForEach-Object {
-            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
-          }
-          [System.IO.File]::WriteAllText("$PWD\release\SHA256SUMS.txt", (($lines -join "`n") + "`n"))
-          Get-Content release\SHA256SUMS.txt
-          Get-ChildItem release
+          New-Item -ItemType Directory release | Out-Null
+          Copy-Item dist/CPUBoostSwitch.exe "release/CPUBoostSwitch_Portable_$v.exe"
+          Copy-Item "Output/CPUBoostSwitch_Setup_$v.exe" release
 
-      - name: Publish GitHub Release
+      - uses: actions/upload-artifact@v4
         if: steps.ver.outputs.skip != 'true'
+        with:
+          name: release-binaries
+          path: release/*.exe
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: needs.build.outputs.skip == 'false'
+    runs-on: windows-latest
+    environment: release-signing
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-binaries
+          path: release
+
+      - name: Sign both hashes with the pinned key
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: ./tools/Sign-Release.ps1 -Version $env:VERSION
+
+      - name: Publish complete signed release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "${{ steps.ver.outputs.tag }}"
+          $tag = "v$env:VERSION"
           $notes = "RELEASE_NOTES_$tag.md"
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -ne 0) {
-            # If the tag does not exist yet, gh creates it on the commit being built.
-            if (Test-Path $notes) {
-              gh release create $tag --target "${{ github.sha }}" --title "CPU Boost Switch $tag" --notes-file $notes --latest
-            } else {
-              gh release create $tag --target "${{ github.sha }}" --title "CPU Boost Switch $tag" --generate-notes --latest
-            }
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          gh release upload $tag (Get-ChildItem release\*).FullName --clobber
+          $assets = @("release/CPUBoostSwitch_Portable_$env:VERSION.exe",
+                      "release/CPUBoostSwitch_Setup_$env:VERSION.exe",
+                      "release/SHA256SUMS.txt", "release/SHA256SUMS.txt.sig")
+          $options = if (Test-Path -LiteralPath $notes) { @('--notes-file', $notes) } else { @('--generate-notes') }
+          gh release create $tag @assets --target $env:GITHUB_SHA --title "CPU Boost Switch $tag" @options --latest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

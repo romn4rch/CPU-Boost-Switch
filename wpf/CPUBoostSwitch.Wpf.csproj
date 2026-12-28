@@ -24,6 +24,7 @@
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="ReleaseKey.txt" LogicalName="CPUBoostSwitch.ReleaseKey" />
     <EmbeddedResource Include="..\assets\tray_off.ico" LogicalName="CPUBoostSwitch.tray_off.ico" />
     <EmbeddedResource Include="..\assets\tray_on.ico" LogicalName="CPUBoostSwitch.tray_on.ico" />
     <EmbeddedResource Include="..\assets\tray_auto.ico" LogicalName="CPUBoostSwitch.tray_auto.ico" />
