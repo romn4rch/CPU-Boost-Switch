@@ -56,7 +56,7 @@ var backup = PathFor("previous.exe");
 foreach (bool installed in new[] { false, true })
 {
     var kind = installed ? "installer" : "portable";
-    foreach (var scenario in new[] { "success", "timeout", "swapped", "locked", "early exit" }
+    foreach (var scenario in new[] { "success", "timeout", "swapped", "changed manifest", "locked", "early exit" }
              .Concat(installed ? ["setup error", "wrong image"] : new[] { "no confirmation" }))
     {
         File.WriteAllText(target, "old");
@@ -79,8 +79,9 @@ foreach (bool installed in new[] { false, true })
             if (scenario == "early exit") throw new IOException("Simulated crash.");
             if (scenario == "no confirmation") throw new TimeoutException();
         }
-        void Apply() => UpdateTransaction.Apply(target, payload, backup, manifest, installed,
-            () => scenario != "timeout", Install, Start);
+        void Apply() => UpdateTransaction.Apply(target, payload, backup, installed, () => scenario != "timeout",
+            () => scenario == "changed manifest" ? ReleaseManifest.Verify(current, version, edited, signature, pin) : manifest,
+            Install, Start);
 
         using (scenario == "locked" ? File.OpenRead(target) : null)
         {
@@ -88,13 +89,14 @@ foreach (bool installed in new[] { false, true })
             {
                 case "success": Apply(); break;
                 case "timeout": Reject<TimeoutException>(Apply); break;
+                case "changed manifest": Reject<CryptographicException>(Apply); break;
                 case "swapped": case "wrong image": Reject<InvalidDataException>(Apply); break;
                 case "setup error": Reject<InvalidOperationException>(Apply); break;
                 default: Reject<IOException>(Apply); break;
             }
         }
         Assert(starts == (scenario is "success" or "early exit" or "no confirmation" ? 1 : 0), "Unexpected restart.");
-        Assert(setups == (installed && scenario is not ("timeout" or "swapped") ? 1 : 0), "Unexpected Setup call.");
+        Assert(setups == (installed && scenario is not ("timeout" or "swapped" or "changed manifest") ? 1 : 0), "Unexpected Setup call.");
         var updated = scenario is "success" or "no confirmation" || (installed && scenario == "early exit");
         Assert(File.ReadAllText(target) == (updated ? "app" : "old"), "Wrong final contents.");
         Assert(File.Exists(backup) == (scenario == "no confirmation"), "Unexpected backup state.");

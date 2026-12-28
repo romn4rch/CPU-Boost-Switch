@@ -62,7 +62,9 @@ completion. Keep the readiness handshake compatible across releases.
   If necessary, reinstall a verified previous Setup after backing up settings.
   A single-file rollback cannot restore Inno Setup registration.
 * Staging — the running worker and empty staging directory are scheduled for
-  removal at reboot. Failed rollback backups must be recovered manually.
+  removal at reboot. After a failed apply, the dialog gives the location of
+  `update-error.txt` if it could be written. Failed rollback backups must be
+  recovered manually.
 
 ## Windows acceptance
 

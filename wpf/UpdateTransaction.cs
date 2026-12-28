@@ -6,10 +6,11 @@ namespace CPUBoostSwitch;
 // replacement and rollback code, without running an installer on the test machine.
 internal static class UpdateTransaction
 {
-    internal static void Apply(string target, string payload, string backup, ReleaseManifest manifest,
-        bool installed, Func<bool> waitForExit, Func<int> runSetup, Action startAndConfirm)
+    internal static void Apply(string target, string payload, string backup, bool installed,
+        Func<bool> waitForExit, Func<ReleaseManifest> revalidate, Func<int> runSetup, Action startAndConfirm)
     {
         if (!waitForExit()) throw new TimeoutException("The old application did not exit.");
+        var manifest = revalidate();
         if (installed)
         {
             using var setup = ReleaseManifest.OpenVerified(payload, manifest.SetupHash);

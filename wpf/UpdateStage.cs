@@ -17,6 +17,7 @@ internal sealed class UpdateStage(string folder)
     private string Worker => Path.Combine(folder, "worker.exe");
     private string RequestPath => Path.Combine(folder, "request.json");
     private string Backup => Path.Combine(folder, "previous.exe");
+    private string FailureReport => Path.Combine(folder, "update-error.txt");
 
     private sealed record Request(int Parent, string FileName, Version Version, bool Installed);
 
@@ -32,6 +33,8 @@ internal sealed class UpdateStage(string folder)
         using (var copy = File.Open(Worker, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             current.CopyTo(copy);
         current.Position = 0;
+        // Fail while the original UI is still open if staging inherited unsafe permissions.
+        ValidateWorker(Worker);
         using var verified = ReleaseManifest.OpenVerified(Worker, Convert.ToHexString(SHA256.HashData(current)));
         using var process = Process.Start(new ProcessStartInfo(Worker)
         {
@@ -39,18 +42,22 @@ internal sealed class UpdateStage(string folder)
         }) ?? throw new IOException("Cannot start update worker.");
     }
 
+    private void ValidateWorker(string self)
+    {
+        UpdateStorage.CheckTarget(self);
+        UpdateStorage.CheckStage(folder);
+        if (!string.Equals(self, Worker, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Invalid update worker location.");
+        foreach (var path in new[] { RequestPath, Sums, Signature, Payload })
+            UpdateStorage.CheckFile(path);
+    }
+
     internal static void RunWorker()
     {
         var self = Environment.ProcessPath!;
         var folder = Path.GetDirectoryName(self)!;
         var stage = new UpdateStage(folder);
-        UpdateStorage.CheckTarget(self);
-        UpdateStorage.CheckStage(folder);
-        if (!string.Equals(self, stage.Worker, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Invalid update worker location.");
-        foreach (var path in new[] { stage.RequestPath, stage.Sums, stage.Signature, stage.Payload })
-            UpdateStorage.CheckFile(path);
-
+        stage.ValidateWorker(self);
         var request = JsonSerializer.Deserialize<Request>(File.ReadAllBytes(stage.RequestPath))
             ?? throw new InvalidDataException();
         if (request.FileName != Path.GetFileName(request.FileName) ||
@@ -61,23 +68,44 @@ internal sealed class UpdateStage(string folder)
         var target = Path.Combine(destination, request.FileName);
         try
         {
-            var manifest = stage.Verify(request.Version, ReleaseManifest.PinnedKey());
-            UpdateTransaction.Apply(target, stage.Payload, stage.Backup, manifest, request.Installed,
+            UpdateTransaction.Apply(target, stage.Payload, stage.Backup, request.Installed,
+                () => WaitForParent(request.Parent),
                 () =>
                 {
-                    if (!WaitForParent(request.Parent)) return false;
                     UpdateStorage.CheckTarget(target);
                     if (UpdateService.IsInstalledCopy(target) != request.Installed)
                         throw new IOException("Installation changed during the update.");
                     // Reject a stale request if another updater replaced this app.
                     using var original = File.OpenRead(self);
                     using var check = ReleaseManifest.OpenVerified(target, Convert.ToHexString(SHA256.HashData(original)));
-                    return true;
+                    return stage.Verify(request.Version, ReleaseManifest.PinnedKey());
                 },
                 () => UpdateTransaction.Install(stage.Payload, destination),
                 () => Restart(target, request.Version));
         }
+        catch (Exception error)
+        {
+            var recovery = request.Installed
+                ? "Check the installed version. If repair is needed, use a verified previous Setup."
+                : "";
+            var report = stage.TryWriteFailure(request, error);
+            throw new IOException($"{error.Message}\n{recovery}{report}".Trim(), error);
+        }
         finally { stage.Cleanup(true); }
+    }
+
+    private string TryWriteFailure(Request request, Exception error)
+    {
+        try
+        {
+            using var file = File.Open(FailureReport, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            using var writer = new StreamWriter(file);
+            writer.WriteLine($"{DateTimeOffset.UtcNow:O} {request.FileName} -> {request.Version}, Setup={request.Installed}");
+            writer.WriteLine(error);
+            return $"\nReport: {FailureReport}";
+        }
+        catch (IOException) { return ""; }
+        catch (UnauthorizedAccessException) { return ""; }
     }
 
     private static bool WaitForParent(int id)
@@ -129,7 +157,7 @@ internal sealed class UpdateStage(string folder)
         {
             const int delayUntilReboot = 4;
             MoveFileEx(Worker, null, delayUntilReboot);
-            if (!File.Exists(Backup)) MoveFileEx(folder, null, delayUntilReboot);
+            if (!File.Exists(Backup) && !File.Exists(FailureReport)) MoveFileEx(folder, null, delayUntilReboot);
             return;
         }
         try { File.Delete(Worker); Directory.Delete(folder); }
