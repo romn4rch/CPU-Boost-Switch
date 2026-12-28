@@ -38,16 +38,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ($env:GITHUB_REF_TYPE -eq "tag") {
-            $v = $env:GITHUB_REF_NAME.Substring(1)
-          } else {
-            [xml]$proj = Get-Content wpf/CPUBoostSwitch.Wpf.csproj
-            $v = ($proj.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1).Version
-          }
+          [xml]$proj = Get-Content wpf/CPUBoostSwitch.Wpf.csproj
+          $v = ($proj.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1).Version
           if ([string]::IsNullOrWhiteSpace($v)) { throw "Version not found" }
           $v = $v.Trim()
           if ($v -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or ([version]$v).ToString() -cne $v) { throw "Invalid version" }
           $tag = "v$v"
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -cne $tag) {
+            throw "Release tag must match the project version ($tag)."
+          }
           $skip = "false"
           if ($env:GITHUB_REF_TYPE -ne "tag") {
             gh release view $tag *> $null
@@ -56,6 +55,12 @@ jobs:
               Write-Host "Release $tag already exists - nothing to do."
             }
             $global:LASTEXITCODE = 0
+          }
+          if ($skip -eq "false") {
+            $pin = (Get-Content -LiteralPath wpf/ReleaseKey.txt -Raw).Trim()
+            if (!$pin -or $pin -eq 'UNCONFIGURED') {
+              throw "Set the public key in wpf/ReleaseKey.txt before releasing. See docs/updates.md."
+            }
           }
           "version=$v" >> $env:GITHUB_OUTPUT
           "tag=$tag" >> $env:GITHUB_OUTPUT
