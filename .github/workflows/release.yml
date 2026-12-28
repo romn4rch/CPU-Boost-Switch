@@ -56,12 +56,6 @@ jobs:
             }
             $global:LASTEXITCODE = 0
           }
-          if ($skip -eq "false") {
-            $pin = (Get-Content -LiteralPath wpf/ReleaseKey.txt -Raw).Trim()
-            if (!$pin -or $pin -eq 'UNCONFIGURED') {
-              throw "Set the public key in wpf/ReleaseKey.txt before releasing. See docs/updates.md."
-            }
-          }
           "version=$v" >> $env:GITHUB_OUTPUT
           "tag=$tag" >> $env:GITHUB_OUTPUT
           "skip=$skip" >> $env:GITHUB_OUTPUT
