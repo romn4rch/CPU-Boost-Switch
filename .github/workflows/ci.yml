@@ -33,6 +33,10 @@ jobs:
           dotnet build wpf/CPUBoostSwitch.Wpf.csproj -c Release 2>&1 | Tee-Object -FilePath build.log
           exit $LASTEXITCODE
 
+      - name: Verify release signing, portable replacement and installer failures
+        shell: pwsh
+        run: ./tests/Updater/Run.ps1
+
       - name: Report build errors to the pull request
         if: failure() && steps.build.outcome == 'failure' && github.event_name == 'pull_request'
         shell: pwsh

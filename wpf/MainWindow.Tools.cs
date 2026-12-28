@@ -519,7 +519,8 @@ public partial class MainWindow
 
         var builder = new StringBuilder();
         builder.AppendLine("CPU Boost Switch - diagnostics");
-        builder.AppendLine($"Version: {AppVersion} ({(UpdateService.IsInstalledCopy() ? "installed" : "portable")})");
+        var kind = UpdateService.CopyKind() switch { true => "installed", false => "portable", null => "unknown" };
+        builder.AppendLine($"Version: {AppVersion} ({kind})");
         builder.AppendLine($"Windows: {WindowsVersion()}");
         builder.AppendLine($".NET: {Environment.Version}, {RuntimeInformation.ProcessArchitecture}");
         builder.AppendLine($"CPU: {CpuName()} ({Environment.ProcessorCount} logical)");

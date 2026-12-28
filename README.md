@@ -77,6 +77,7 @@ Download from the [Releases](../../releases) page:
 - `CPUBoostSwitch_Setup_<version>.exe` — installer (recommended).
 - `CPUBoostSwitch_Portable_<version>.exe` — single-file portable build.
 - `SHA256SUMS.txt` — checksums of both files.
+- `SHA256SUMS.txt.sig` — detached RSA-PSS signature of the checksum file.
 
 Silent install:
 
@@ -145,10 +146,15 @@ ISCC.exe /DAppVer=3.3.0 CPUBoostSwitch.iss      :: produces Output\CPUBoostSwitc
 ## Releases
 
 The release workflow publishes the portable exe, the installer and
-`SHA256SUMS.txt` as GitHub Release assets. It runs when a `v*` tag is pushed or
+the signed checksums as GitHub Release assets. It runs when a `v*` tag is pushed or
 when a change of `<Version>` in `wpf\CPUBoostSwitch.Wpf.csproj` reaches `main`
 (if release `v<Version>` does not exist yet, the workflow creates the tag and the
 release). Release notes are taken from `RELEASE_NOTES_v<version>.md`.
+
+See [release signing, manual bootstrap and rollback](docs/updates.md) before
+publishing. In-app updates require a configured public key and a protected
+installation directory. Portable copies in user-writable directories require a
+manual update. Run `./tests/Updater/Run.ps1` with PowerShell 7 and .NET 10 on Windows.
 
 ## Third-party components
 

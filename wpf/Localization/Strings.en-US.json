@@ -1,5 +1,9 @@
 {
   "_language": "English",
+  "Ключ подписи обновлений не настроен.": "The release signing key is not configured.",
+  "Недействительная подпись обновления.": "Invalid update signature.",
+  "Небезопасный путь обновления. Выполните обновление вручную.": "Unsafe update path. Update manually.",
+  "Не удалось определить тип установки.": "Cannot determine the installation type.",
   "_comment": "Keys are the Russian source strings. Copy this file to Strings.<culture>.json to add a language; tools/check_l10n.py checks completeness in CI.",
 
   "Русский": "Русский",
