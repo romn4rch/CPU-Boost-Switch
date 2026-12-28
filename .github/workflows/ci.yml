@@ -26,6 +26,10 @@ jobs:
           PYTHONIOENCODING: utf-8
         run: python tools/check_l10n.py
 
+      - name: Test instance conflicts, input limits, game paths, release metadata, CLI and driver consent
+        shell: pwsh
+        run: ./tests/Guards/Run.ps1
+
       - name: Build
         id: build
         shell: pwsh

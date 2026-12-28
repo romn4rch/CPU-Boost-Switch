@@ -6,6 +6,10 @@
   "Не удалось определить тип установки.": "Cannot determine the installation type.",
   "_comment": "Keys are the Russian source strings. Copy this file to Strings.<culture>.json to add a language; tools/check_l10n.py checks completeness in CI.",
 
+  "Размер файла превышает 1 МиБ.": "File size exceeds 1 MiB.",
+  "Не удалось проверить данные релиза GitHub.": "Could not validate GitHub release metadata.",
+  "Конфликт объектов запуска. Закройте другие экземпляры приложения и повторите попытку.": "Startup object conflict. Close other instances of the application and try again.",
+  "Установить драйвер PawnIO от namazso через WinGet (namazso.PawnIO)? Установка пройдёт без дополнительных запросов с автоматическим принятием соглашений пакета и источника. При отказе останется ACPI.": "Install the PawnIO driver by namazso via WinGet (namazso.PawnIO)? The installation will run silently and automatically accept the package and source agreements. Declining keeps ACPI.",
   "Русский": "Русский",
   "Язык / Language": "Язык / Language",
   "Как в системе": "System default",

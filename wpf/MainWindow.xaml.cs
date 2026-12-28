@@ -53,13 +53,28 @@ public partial class MainWindow : Window
     private bool _thermalActive;
     private bool _thermalSensorWarned;
     private bool _gameWasRunning;
-    private bool _gameRestoreBusy;
+    private readonly CommandQueue _commands = new();
+    private bool _startupComplete;
+    private bool _restoringGame;
+    private bool _gameRestoreBusy
+    {
+        get => _restoringGame;
+        set { _restoringGame = value; UpdateCommandAvailability(); }
+    }
     private bool _updatingUi;
     private bool _telemetryBusy;
     private bool _lastError;
     private bool _realExit;
     private bool _startupLaunch;
-    private bool _applyBusy;
+    private bool _applying;
+    private bool _applyBusy
+    {
+        get => _applying;
+        set { _applying = value; UpdateCommandAvailability(); }
+    }
+
+    private void UpdateCommandAvailability() =>
+        _commands.SetAvailable(_startupComplete && !_gameRestoreBusy && !_applyBusy);
     private bool _updateBusy;
     private string _activePage = "home";
     private string _themeSignature = "";
@@ -133,6 +148,8 @@ public partial class MainWindow : Window
             if (!_gameWasRunning) await ApplyStartupProfileAsync();
         }
 
+        _startupComplete = true;
+        UpdateCommandAvailability();
         _telemetryTimer.Start();
         _ = RefreshTelemetryAsync();
         _themeTimer.Start();
@@ -830,6 +847,8 @@ public partial class MainWindow : Window
     private async Task CheckForUpdatesAsync(TextBlock status, Button check, Button apply)
     {
         check.IsEnabled = false;
+        _pendingUpdate = null;
+        apply.Visibility = Visibility.Collapsed;
         status.Text = L("Проверка обновлений…");
         try
         {
@@ -1225,8 +1244,13 @@ public partial class MainWindow : Window
             }
             else
             {
+                var consent = MessageBox.Show(this,
+                    L("Установить драйвер PawnIO от namazso через WinGet (namazso.PawnIO)? Установка пройдёт без дополнительных запросов с автоматическим принятием соглашений пакета и источника. При отказе останется ACPI."),
+                    "PawnIO", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
+                var installation = SensorService.ConfirmInstallation(consent == MessageBoxResult.Yes, SensorService.InstallPawnIoAsync);
+                if (installation is null) return;
                 status.Text = L("Установка PawnIO через winget… Это может занять до минуты.");
-                result = await SensorService.InstallPawnIoAsync();
+                result = await installation;
             }
 
             if (result == PawnIoInstallResult.Installed)
@@ -1395,6 +1419,7 @@ public partial class MainWindow : Window
 
     private async void ExitApplication()
     {
+        _commands.Stop();
         _realExit = true;
         _telemetryTimer.Stop();
         _themeTimer.Stop();
@@ -1411,6 +1436,7 @@ public partial class MainWindow : Window
             HideToTray();
             return;
         }
+        _commands.Stop();
         ReleaseResources();
     }
 

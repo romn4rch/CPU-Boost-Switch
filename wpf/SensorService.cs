@@ -243,6 +243,9 @@ internal static class SensorService
         }
         catch { }
     }
+
+    internal static Task<PawnIoInstallResult>? ConfirmInstallation(bool accepted, Func<Task<PawnIoInstallResult>> install)
+        => accepted ? install() : null;
 }
 
 internal enum PawnIoInstallResult

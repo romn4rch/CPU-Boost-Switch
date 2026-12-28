@@ -50,22 +50,35 @@ internal static class GameScanner
                     ?? ReadRegistry(RegistryHive.LocalMachine, RegistryView.Registry32, @"SOFTWARE\Valve\Steam", "InstallPath");
         if (string.IsNullOrWhiteSpace(steam)) return result;
 
-        var libraries = new List<string> { NormalizeFolder(steam) };
+        if (!SafeLocal(steam)) return result;
+        var libraries = new List<string> { Path.GetFullPath(steam) };
         var vdf = Path.Combine(libraries[0], "steamapps", "libraryfolders.vdf");
-        if (File.Exists(vdf))
+        if (SafeLocal(vdf) && File.Exists(vdf))
         {
-            foreach (Match match in Regex.Matches(File.ReadAllText(vdf), "\"path\"\\s+\"([^\"]+)\""))
-                libraries.Add(NormalizeFolder(match.Groups[1].Value.Replace(@"\\", @"\")));
+            try
+            {
+                foreach (Match match in Regex.Matches(InputLimits.Read(vdf), "\"path\"\\s+\"([^\"]+)\""))
+                {
+                    var path = match.Groups[1].Value.Replace(@"\\", @"\");
+                    if (SafeLocal(path)) libraries.Add(Path.GetFullPath(path));
+                    if (libraries.Count >= 64) break;
+                }
+            }
+            catch (IOException) { }
+            catch (InvalidDataException) { }
         }
 
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         foreach (var library in libraries.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             var steamApps = Path.Combine(library, "steamapps");
-            if (!Directory.Exists(steamApps)) continue;
+            if (!SafeLocal(steamApps) || !Directory.Exists(steamApps)) continue;
             foreach (var manifest in Directory.EnumerateFiles(steamApps, "appmanifest_*.acf"))
             {
                 string text;
-                try { text = File.ReadAllText(manifest); }
+                if (clock.Elapsed >= TimeSpan.FromSeconds(10) || result.Count >= InputLimits.MaxEntries) return result;
+                if (!SafeLocal(manifest)) continue;
+                try { text = InputLimits.Read(manifest); }
                 catch { continue; }
 
                 var name = VdfValue(text, "name");
@@ -77,8 +90,8 @@ internal static class GameScanner
                     || name.StartsWith("Proton", StringComparison.OrdinalIgnoreCase))
                     continue;
 
-                var folder = Path.Combine(steamApps, "common", installDir);
-                if (!Directory.Exists(folder)) continue;
+                var folder = ResolveChild(Path.Combine(steamApps, "common"), installDir);
+                if (folder == null || !Directory.Exists(folder)) continue;
                 var (files, confident) = FindExecutables(folder);
                 if (files.Count > 0) result.Add(new ScannedGame(name, "Steam", files, confident));
             }
@@ -92,21 +105,23 @@ internal static class GameScanner
         var manifests = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             "Epic", "EpicGamesLauncher", "Data", "Manifests");
-        if (!Directory.Exists(manifests)) return result;
+        if (!SafeLocal(manifests) || !Directory.Exists(manifests)) return result;
 
-        foreach (var file in Directory.EnumerateFiles(manifests, "*.item"))
+        foreach (var file in Directory.EnumerateFiles(manifests, "*.item").Take(InputLimits.MaxEntries))
         {
             try
             {
-                using var document = JsonDocument.Parse(File.ReadAllText(file));
+                if (!SafeLocal(file)) continue;
+                using var document = InputLimits.Parse(InputLimits.Read(file));
                 var root = document.RootElement;
                 if (root.TryGetProperty("bIsIncompleteInstall", out var incomplete) && incomplete.ValueKind == JsonValueKind.True) continue;
                 var name = GetString(root, "DisplayName");
                 var location = GetString(root, "InstallLocation");
                 var launch = GetString(root, "LaunchExecutable");
                 if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(location) || string.IsNullOrWhiteSpace(launch)) continue;
-                var exe = Path.GetFullPath(Path.Combine(location, launch));
-                if (File.Exists(exe)) result.Add(new ScannedGame(name, "Epic Games", new[] { exe }, true));
+                var exe = ResolveChild(location, launch);
+                if (exe != null && exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(exe))
+                    result.Add(new ScannedGame(name, "Epic Games", new[] { exe }, true));
             }
             catch { }
         }
@@ -126,7 +141,7 @@ internal static class GameScanner
             {
                 using var game = games.OpenSubKey(id);
                 if (game is null) continue;
-                if (game.GetValue("exe") is not string exe || !File.Exists(exe)) continue;
+                if (game.GetValue("exe") is not string exe || !SafeLocal(exe) || !File.Exists(exe)) continue;
                 var name = game.GetValue("gameName") as string ?? Path.GetFileNameWithoutExtension(exe);
                 result.Add(new ScannedGame(name, "GOG", new[] { Path.GetFullPath(exe) }, true));
             }
@@ -141,12 +156,17 @@ internal static class GameScanner
     /// </summary>
     internal static (List<string> Files, bool Confident) FindExecutables(string folder)
     {
-        var options = new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 4, IgnoreInaccessible = true };
+        if (!SafeLocal(folder)) return (new List<string>(), false);
+        var options = new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 4, IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System };
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         var files = new List<FileInfo>();
         try
         {
-            foreach (var path in Directory.EnumerateFiles(folder, "*.exe", options))
+            foreach (var path in Directory.EnumerateFileSystemEntries(folder, "*", options).Take(10000))
             {
+                if (clock.Elapsed >= TimeSpan.FromSeconds(2)) break;
+                if (!path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !SafeLocal(path) || !File.Exists(path)) continue;
                 try { files.Add(new FileInfo(path)); } catch { }
                 if (files.Count >= MaxFilesPerFolder) break;
             }
@@ -181,10 +201,37 @@ internal static class GameScanner
     private static string? GetString(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
-    private static string NormalizeFolder(string path)
+    internal static string? ResolveChild(string root, string relative)
     {
-        try { return Path.GetFullPath(path.Trim().Replace('/', '\\')); }
-        catch { return path; }
+        if (string.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative) || relative.Contains(':') ||
+            relative.Split('\\', '/').Any(part => part.Trim() == "..") || !SafeLocal(root)) return null;
+        try
+        {
+            var parent = Path.GetFullPath(root);
+            var path = Path.GetFullPath(relative, parent);
+            var prefix = Path.EndsInDirectorySeparator(parent) ? parent : parent + Path.DirectorySeparatorChar;
+            return path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && SafeLocal(path) ? path : null;
+        }
+        catch (Exception error) when (error is ArgumentException or IOException or NotSupportedException) { return null; }
+    }
+
+    private static bool SafeLocal(string path)
+    {
+        try
+        {
+            if (!Path.IsPathFullyQualified(path) || path[1] != ':' || path.AsSpan(2).Contains(':')) return false;
+            var full = Path.GetFullPath(path);
+            var current = Path.GetPathRoot(full)!;
+            if (new DriveInfo(current).DriveType != DriveType.Fixed) return false;
+            foreach (var part in full[current.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries))
+            {
+                current = Path.Combine(current, part);
+                if (File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint)) return false;
+            }
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        { return false; }
     }
 
     private static string? ReadRegistry(RegistryHive hive, RegistryView view, string keyPath, string valueName)

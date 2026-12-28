@@ -294,8 +294,8 @@ internal sealed class SettingsStore
     /// <summary>Читает файл экспорта и проверяет, что это настройки CPU Boost Switch.</summary>
     public AppSettings ReadImport(string path)
     {
-        var json = File.ReadAllText(path);
-        using (var document = JsonDocument.Parse(json))
+        var json = InputLimits.Read(path);
+        using (var document = InputLimits.Parse(json))
         {
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object
